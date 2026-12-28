@@ -1,4 +1,4 @@
-import type { BackupImage, BackupMode, BackupSource, BackupStatus } from "@shared/backups";
+import type { BackupImage, BackupMode, BackupSource, BackupStatus, VerifyResult } from "@shared/backups";
 import type { ChannelType } from "@shared/channels";
 import type { EventType, Severity } from "@shared/events";
 import type { ImageStatus, Offer, TagPolicy, UpdateLevel } from "@shared/images";
@@ -147,6 +147,11 @@ export type Backup = {
   finishedAt: string | null;
   restoredAt: string | null;
   restoreError: string | null;
+  verifiedAt: string | null;
+  verifyResult: VerifyResult | null;
+  verifyError: string | null;
+  unpackedSize: number | null;
+  verifying: { done: number; total: number } | null;
 };
 
 export type BackupStorage = {

@@ -1,71 +1,195 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Archive, Plus, Trash2, Undo2 } from "lucide-react";
+import { Archive, Plus, ShieldCheck, Trash2, Undo2 } from "lucide-react";
 import { Link } from "react-router";
 import { EmptyState, PageHeader, ToneBadge, type Tone } from "@/components/common";
 import { ConfirmAction } from "@/components/confirm";
+import { HintButton } from "@/components/HintButton";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
-import { formatBytes, formatDateTime, timeAgo } from "@/lib/format";
+import { formatBytes, formatDateTime, formatDuration, timeAgo } from "@/lib/format";
 import { useAction } from "@/lib/mutations";
 import type { Backup, BackupsResponse } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import { BackupDialog } from "./BackupDialog";
 
 const INVALIDATE = [["backups"], ["images"]];
 const isActive = (backup: Backup) => backup.status === "running" || backup.status === "restoring";
 
 function state(backup: Backup): { tone: Tone; label: string } {
-  if (backup.status === "running") return { tone: "info", label: "Backing up" };
-  if (backup.status === "restoring") return { tone: "info", label: "Restoring" };
-  if (backup.status === "failed") return { tone: "error", label: "Failed" };
+  const { status, verifying } = backup;
+  if (status === "running") return { tone: "info", label: "Backing up" };
+  if (status === "restoring") return { tone: "info", label: "Restoring" };
+  if (verifying) return { tone: "info", label: `Verifying ${Math.floor((100 * verifying.done) / verifying.total)}%` };
+  if (status === "failed") return { tone: "error", label: "Failed" };
+  if (backup.verifyResult === "damaged") return { tone: "error", label: "Damaged" };
   if (backup.restoreError) return { tone: "error", label: "Restore failed" };
   if (!backup.chunks) return { tone: "warning", label: "Nothing saved" };
   if (backup.skipped.length) return { tone: "warning", label: "Partly saved" };
+  if (backup.verifyResult === "ok") return { tone: "success", label: "Verified" };
   return { tone: "success", label: "Done" };
+}
+
+/** When the backup was last verified and how that went. */
+function verifiedText({ verifiedAt, verifyResult, verifyError }: Backup): string {
+  if (!verifiedAt) return "Not yet";
+  const time = formatDateTime(verifiedAt);
+  return verifyResult === "ok" ? `Complete and readable, ${time}` : `${time}: ${verifyError}`;
+}
+
+const listOf = (items: string[]) => items.join(", ") || "Nothing";
+
+/** What is in a backup, for the status and before a restore. */
+function Facts({ backup, className }: { backup: Backup; className?: string }) {
+  const facts: [string, string | null | false][] = [
+    ["Problem", backup.error ?? backup.restoreError],
+    ["Saved", backup.status !== "running" && listOf(backup.sources.map(({ kind, name }) => `${kind} ${name}`))],
+    ["Left out", listOf(backup.skipped)],
+    ["Versions", listOf(backup.images.map(({ image }) => image))],
+    ["Containers", backup.stop ? "Stopped during the backup" : "Kept running during the backup"],
+    ["Verified", backup.chunks > 0 && verifiedText(backup)],
+    ["Restored", backup.restoredAt && formatDateTime(backup.restoredAt)],
+    ["Encryption", "AES-256-GCM"],
+  ];
+  return (
+    <dl className={cn("grid grid-cols-[5.5rem_1fr] gap-x-3 gap-y-1 text-left", className)}>
+      {facts.map(([name, value]) =>
+        value ? (
+          <div key={name} className="contents">
+            <dt className="opacity-70">{name}</dt>
+            <dd className="min-w-0 break-words">{value}</dd>
+          </div>
+        ) : null,
+      )}
+    </dl>
+  );
 }
 
 function StatusCell({ backup }: { backup: Backup }) {
   const { tone, label } = state(backup);
-  const problem = backup.error ?? backup.restoreError;
-  const lines = [
-    ...(problem ? [problem] : []),
-    ...backup.sources.map(({ kind, name }) => `Saved ${kind} ${name}`),
-    ...backup.skipped.map((name) => `Left out ${name}`),
-    ...(backup.restoredAt ? [`Restored ${formatDateTime(backup.restoredAt)}`] : []),
-  ];
-  const badge = <ToneBadge tone={tone}>{label}</ToneBadge>;
-  if (!lines.length) return badge;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button type="button">{badge}</button>
+        <button type="button">
+          <ToneBadge tone={tone}>{label}</ToneBadge>
+        </button>
       </TooltipTrigger>
-      <TooltipContent className="max-w-sm">
-        {lines.map((line) => (
-          <p key={line} className="break-words">
-            {line}
-          </p>
-        ))}
+      <TooltipContent className="w-80 max-w-[90vw]">
+        <Facts backup={backup} />
       </TooltipContent>
     </Tooltip>
   );
 }
 
-function BackupRow({ backup, locked }: { backup: Backup; locked: boolean }) {
-  const { name } = backup;
-  const time = formatDateTime(backup.createdAt);
+function RestoreButton({ backup, blocked }: { backup: Backup; blocked: string | null }) {
+  const { name, serverName } = backup;
+  const [understood, setUnderstood] = useState(false);
   const restore = useAction(() => api.post(`/backups/${backup.id}/restore`), {
     invalidate: INVALIDATE,
     success: `Restoring ${name}`,
   });
+  return (
+    <ConfirmAction
+      title={`Restore ${name} on ${serverName}?`}
+      description={
+        `Its containers stop, and its data is replaced with the backup of ${formatDateTime(backup.createdAt)}. ` +
+        "The versions it ran then start again."
+      }
+      confirmLabel="Restore"
+      destructive
+      disabled={!understood}
+      onClosed={() => setUnderstood(false)}
+      onConfirm={() => restore.mutateAsync(undefined)}
+      trigger={
+        <HintButton
+          title="Restore"
+          hint="Replaces the current data with this backup and starts the versions it ran then. Asks first."
+          blocked={blocked}
+          aria-label={`Restore ${name}`}
+        >
+          <Undo2 />
+        </HintButton>
+      }
+    >
+      <Facts backup={backup} className="bg-muted/50 max-h-60 overflow-y-auto rounded-md border p-3 text-sm" />
+      {backup.verifyResult === "damaged" && (
+        <p className="text-destructive text-sm">This backup is damaged, so the restore will most likely fail.</p>
+      )}
+      <Label className="items-start leading-snug">
+        <Checkbox checked={understood} onCheckedChange={(checked) => setUnderstood(checked === true)} />
+        Everything {name} saved since this backup is lost
+      </Label>
+    </ConfirmAction>
+  );
+}
+
+function VerifyButton({ backup, blocked }: { backup: Backup; blocked: string | null }) {
+  const { name } = backup;
+  const verify = useAction(() => api.post(`/backups/${backup.id}/verify`), {
+    invalidate: [["backups"]],
+    success: `Verifying the backup of ${name}`,
+  });
+  return (
+    <HintButton
+      title="Verify"
+      hint={
+        `Downloads all ${formatBytes(backup.size)} to DockerUC and checks that it is complete and can be decrypted. ` +
+        "Changes nothing on the server."
+      }
+      blocked={blocked}
+      aria-label={`Verify the backup of ${name}`}
+      onClick={() => verify.mutate(undefined)}
+    >
+      <ShieldCheck />
+    </HintButton>
+  );
+}
+
+function DeleteButton({ backup }: { backup: Backup }) {
+  const { name } = backup;
   const remove = useAction(() => api.delete(`/backups/${backup.id}`), {
     invalidate: INVALIDATE,
     success: "Backup deleted",
   });
+  return (
+    <ConfirmAction
+      title="Delete this backup?"
+      description={
+        `The backup of ${name} from ${formatDateTime(backup.createdAt)} is deleted from the storage for good. ` +
+        "The project itself is not touched."
+      }
+      confirmLabel="Delete"
+      destructive
+      onConfirm={() => remove.mutateAsync(undefined)}
+      trigger={
+        <HintButton
+          title="Delete"
+          hint="Deletes this backup from the storage. The project itself is not touched. Asks first."
+          className="text-destructive"
+          aria-label={`Delete the backup of ${name}`}
+        >
+          <Trash2 />
+        </HintButton>
+      }
+    />
+  );
+}
+
+type Blocked = { storage: boolean; busyServers: Set<string | null>; verifying: boolean };
+
+function BackupRow({ backup, blocked }: { backup: Backup; blocked: Blocked }) {
+  const { name, serverId, createdAt, finishedAt, size, unpackedSize } = backup;
+  const usable = backup.chunks > 0 && (backup.status === "done" || backup.status === "restoring");
+  const noStorage = blocked.storage ? null : "No backup storage is set up";
+  const busy = blocked.busyServers.has(serverId) ? "A backup or restore is running on this server" : null;
+  const verifying = blocked.verifying ? "A backup is being verified" : null;
+  const took = finishedAt ? Date.parse(finishedAt) - Date.parse(createdAt) : null;
   const reason = backup.update ? `Before updating ${backup.updateName}` : "By hand";
   return (
     <TableRow>
@@ -74,51 +198,33 @@ function BackupRow({ backup, locked }: { backup: Backup; locked: boolean }) {
         <p className="text-muted-foreground truncate text-xs">{backup.serverName}</p>
       </TableCell>
       <TableCell>
-        <p title={time}>{timeAgo(backup.createdAt)}</p>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button type="button">{timeAgo(createdAt)}</button>
+          </TooltipTrigger>
+          <TooltipContent>
+            {formatDateTime(createdAt)}
+            {took !== null && `, took ${formatDuration(took)}`}
+          </TooltipContent>
+        </Tooltip>
         <p className="text-muted-foreground hidden truncate text-xs sm:block">{reason}</p>
         <div className="mt-1 sm:hidden">
           <StatusCell backup={backup} />
         </div>
       </TableCell>
-      <TableCell className="hidden sm:table-cell">{backup.size ? formatBytes(backup.size) : "-"}</TableCell>
+      <TableCell className="hidden sm:table-cell">
+        <p>{size ? formatBytes(size) : "-"}</p>
+        {unpackedSize !== null && (
+          <p className="text-muted-foreground truncate text-xs">{formatBytes(unpackedSize)} unpacked</p>
+        )}
+      </TableCell>
       <TableCell className="hidden sm:table-cell">
         <StatusCell backup={backup} />
       </TableCell>
-      <TableCell className="pr-4 text-right whitespace-nowrap">
-        {backup.status === "done" && backup.chunks > 0 && backup.serverId && (
-          <ConfirmAction
-            title={`Restore ${name}?`}
-            description={
-              `This replaces the data of ${name} on ${backup.serverName} with the backup of ${time} and puts back ` +
-              "the versions it ran then. Everything written since is lost. Its containers stop meanwhile."
-            }
-            confirmLabel="Restore"
-            destructive
-            onConfirm={() => restore.mutateAsync(undefined)}
-            trigger={
-              <Button variant="ghost" size="icon" disabled={locked} aria-label={`Restore ${name}`}>
-                <Undo2 />
-              </Button>
-            }
-          />
-        )}
-        <ConfirmAction
-          title="Delete this backup?"
-          description={`The backup of ${name} from ${time} is deleted from the storage for good.`}
-          confirmLabel="Delete"
-          destructive
-          onConfirm={() => remove.mutateAsync(undefined)}
-          trigger={
-            <Button
-              variant="ghost"
-              size="icon"
-              className="text-destructive"
-              aria-label={`Delete the backup of ${name}`}
-            >
-              <Trash2 />
-            </Button>
-          }
-        />
+      <TableCell className="pr-2 text-right whitespace-nowrap sm:pr-4">
+        {usable && <VerifyButton backup={backup} blocked={noStorage ?? verifying} />}
+        {usable && serverId && <RestoreButton backup={backup} blocked={noStorage ?? busy} />}
+        <DeleteButton backup={backup} />
       </TableCell>
     </TableRow>
   );
@@ -128,7 +234,7 @@ export function BackupsPage() {
   const { data } = useQuery({
     queryKey: ["backups"],
     queryFn: () => api.get<BackupsResponse>("/backups"),
-    refetchInterval: ({ state: { data } }) => (data?.backups.some(isActive) ? 2_000 : 15_000),
+    refetchInterval: ({ state: { data } }) => (data?.backups.some((b) => isActive(b) || b.verifying) ? 2_000 : 15_000),
   });
   const [open, setOpen] = useState(false);
   if (!data) return <Skeleton className="h-64" />;
@@ -143,6 +249,7 @@ export function BackupsPage() {
     );
   }
   const busyServers = new Set(backups.filter(isActive).map((backup) => backup.serverId));
+  const blocked = { storage: !!storage, busyServers, verifying: backups.some((backup) => backup.verifying) };
   return (
     <>
       <PageHeader title="Backups">
@@ -160,14 +267,14 @@ export function BackupsPage() {
               <TableRow>
                 <TableHead className="pl-6">Project</TableHead>
                 <TableHead>Created</TableHead>
-                <TableHead className="hidden w-24 sm:table-cell">Size</TableHead>
+                <TableHead className="hidden w-36 sm:table-cell">Size</TableHead>
                 <TableHead className="hidden w-36 sm:table-cell">Status</TableHead>
-                <TableHead className="w-28" />
+                <TableHead className="w-32 sm:w-36" />
               </TableRow>
             </TableHeader>
             <TableBody>
               {backups.map((backup) => (
-                <BackupRow key={backup.id} backup={backup} locked={!storage || busyServers.has(backup.serverId)} />
+                <BackupRow key={backup.id} backup={backup} blocked={blocked} />
               ))}
             </TableBody>
           </Table>

@@ -18,6 +18,8 @@ export function ConfirmAction({
   description,
   confirmLabel = "Confirm",
   destructive = false,
+  disabled = false,
+  children,
   onConfirm,
   onClosed,
 }: {
@@ -26,6 +28,9 @@ export function ConfirmAction({
   description: ReactNode;
   confirmLabel?: string;
   destructive?: boolean;
+  /** Keeps the confirm button off, for example until something in the children was confirmed. */
+  disabled?: boolean;
+  children?: ReactNode;
   onConfirm: () => unknown;
   /** Runs when the dialog closes, for example to close the menu it was opened from. */
   onClosed?: () => void;
@@ -43,9 +48,11 @@ export function ConfirmAction({
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
+        {children}
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
+            disabled={disabled}
             className={destructive ? buttonVariants({ variant: "destructive" }) : undefined}
             onClick={async () => {
               await onConfirm();
