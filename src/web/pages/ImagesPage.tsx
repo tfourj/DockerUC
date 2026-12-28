@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Boxes, RefreshCw, Server } from "lucide-react";
-import { useSearchParams } from "react-router";
+import { ArrowLeft, Boxes, RefreshCw, Server } from "lucide-react";
+import { Link, useSearchParams } from "react-router";
 import type { ImageStatus } from "@shared/images";
 import { EmptyState, PageHeader, ToneBadge } from "@/components/common";
 import { ImageTable } from "@/components/ImageTable";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -14,6 +14,7 @@ import { api } from "@/lib/api";
 import { STATUS_LABELS } from "@/lib/images";
 import { useAction } from "@/lib/mutations";
 import type { ImageItem, ImagesResponse } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 const ALL = "all";
 const STATUSES: ImageStatus[] = [
@@ -30,9 +31,11 @@ const STATUSES: ImageStatus[] = [
   "unknown",
 ];
 
+type ServerImages = { id: string; name: string; images: ImageItem[] };
+
 /** Images by server, keeping the order from the API. */
-function byServer(images: ImageItem[]) {
-  const groups = new Map<string, { id: string; name: string; images: ImageItem[] }>();
+function byServer(images: ImageItem[]): ServerImages[] {
+  const groups = new Map<string, ServerImages>();
   for (const image of images) {
     const group = groups.get(image.serverId) ?? { id: image.serverId, name: image.serverName, images: [] };
     group.images.push(image);
@@ -41,7 +44,82 @@ function byServer(images: ImageItem[]) {
   return [...groups.values()];
 }
 
+const countOf = (images: ImageItem[], status: ImageStatus) => images.filter((i) => i.status === status).length;
+
+/** A server with its numbers, which opens its services. */
+function ServerBox({ server }: { server: ServerImages }) {
+  const { images } = server;
+  const updates = countOf(images, "update");
+  const majors = countOf(images, "major");
+  const failed = countOf(images, "error");
+  const stats = [
+    { label: "Services", value: images.length },
+    { label: "Updates", value: updates, color: "text-info" },
+    { label: "New major", value: majors, color: "text-info" },
+    { label: "Failed", value: failed, color: "text-destructive" },
+  ];
+  return (
+    <Link to={`/images?server=${server.id}`} className="group rounded-xl">
+      <Card className="group-hover:bg-accent/50 h-full gap-4 transition-colors">
+        <CardHeader>
+          <CardTitle className="flex min-w-0 items-center gap-2 leading-6">
+            <Server className="text-muted-foreground size-4 shrink-0" />
+            <span className="truncate">{server.name}</span>
+          </CardTitle>
+          {updates + failed === 0 && (
+            <CardAction>
+              <ToneBadge tone="success">Up to date</ToneBadge>
+            </CardAction>
+          )}
+        </CardHeader>
+        <CardContent>
+          <dl className="grid grid-cols-4 gap-2">
+            {stats.map(({ label, value, color }) => (
+              <div key={label}>
+                <dt className="text-muted-foreground text-xs">{label}</dt>
+                <dd className={cn("text-2xl font-semibold tabular-nums", value > 0 && color)}>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </CardContent>
+      </Card>
+    </Link>
+  );
+}
+
+/** The services of a server. The name is left out where the page already shows it. */
+function ServerServices({ server, named }: { server: ServerImages; named: boolean }) {
+  const updates = countOf(server.images, "update");
+  return (
+    <Card className={named ? "gap-3 pb-0" : "py-0"}>
+      {named && (
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Server className="text-muted-foreground size-4" />
+            {server.name}
+          </CardTitle>
+          {updates > 0 && (
+            <CardAction>
+              <ToneBadge tone="info">
+                {updates} {updates === 1 ? "update" : "updates"}
+              </ToneBadge>
+            </CardAction>
+          )}
+        </CardHeader>
+      )}
+      <ImageTable images={server.images} />
+    </Card>
+  );
+}
+
 export function ImagesPage() {
+  const [params] = useSearchParams();
+  const serverId = params.get("server");
+  // Each server starts with an empty search.
+  return <ImagesView key={serverId} serverId={serverId} />;
+}
+
+function ImagesView({ serverId }: { serverId: string | null }) {
   const { data, isPending } = useQuery({
     queryKey: ["images"],
     queryFn: () => api.get<ImagesResponse>("/images"),
@@ -52,36 +130,50 @@ export function ImagesPage() {
   });
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState("");
-  const serverId = params.get("server") ?? ALL;
   const status = params.get("status") ?? ALL;
-  const setFilter = (key: string, value: string) => {
-    if (value === ALL) params.delete(key);
-    else params.set(key, value);
+  const setStatus = (value: string) => {
+    if (value === ALL) params.delete("status");
+    else params.set("status", value);
     setParams(params, { replace: true });
   };
 
-  const check = useAction(
-    () => api.post("/images/check", serverId === ALL ? {} : { serverId }),
-    { invalidate: [["images"]] },
-  );
+  const check = useAction(() => api.post("/images/check", serverId ? { serverId } : {}), {
+    invalidate: [["images"]],
+  });
 
   if (isPending || !data) return <Skeleton className="h-64" />;
-  const { images, check: progress } = data;
-  if (images.length === 0) {
+  const { check: progress } = data;
+  if (data.images.length === 0) {
     return <EmptyState icon={Boxes} title="No images yet. They appear once an agent is connected." />;
   }
 
+  const images = serverId ? data.images.filter((image) => image.serverId === serverId) : data.images;
   const search = q.trim().toLowerCase();
-  const shown = images.filter(
-    (image) =>
-      (serverId === ALL || image.serverId === serverId) &&
-      (status === ALL || image.status === status) &&
-      `${image.project} ${image.service} ${image.image}`.toLowerCase().includes(search),
-  );
+  const shown = images.filter((image) => {
+    const texts = [image.projectName, image.serviceName, image.project, image.service, image.image];
+    return (status === ALL || image.status === status) && texts.some((text) => text.toLowerCase().includes(search));
+  });
+  // Without a server, a search or status looks through all of them.
+  const boxes = !serverId && !search && status === ALL;
 
   return (
     <>
-      <PageHeader title="Images">
+      <PageHeader
+        title={
+          serverId ? (
+            <span className="flex items-center gap-2">
+              <Button asChild variant="ghost" size="icon" aria-label="Back to all servers">
+                <Link to="/images">
+                  <ArrowLeft />
+                </Link>
+              </Button>
+              {images[0]?.serverName ?? "Images"}
+            </span>
+          ) : (
+            "Images"
+          )
+        }
+      >
         <Button onClick={() => check.mutate(undefined)} disabled={progress.running || check.isPending}>
           <RefreshCw className={progress.running ? "animate-spin" : ""} />
           {progress.running ? `Checking ${progress.done} of ${progress.total}` : "Check now"}
@@ -91,23 +183,10 @@ export function ImagesPage() {
         <Input
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Search images"
+          placeholder={serverId ? "Search images" : "Search all servers"}
           className="w-full sm:w-64"
         />
-        <Select value={serverId} onValueChange={(v) => setFilter("server", v)}>
-          <SelectTrigger className="w-full sm:w-44" aria-label="Server">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL}>All servers</SelectItem>
-            {byServer(images).map((server) => (
-              <SelectItem key={server.id} value={server.id}>
-                {server.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={status} onValueChange={(v) => setFilter("status", v)}>
+        <Select value={status} onValueChange={setStatus}>
           <SelectTrigger className="w-full sm:w-44" aria-label="Status">
             <SelectValue />
           </SelectTrigger>
@@ -126,27 +205,15 @@ export function ImagesPage() {
       </div>
 
       {shown.length === 0 && <EmptyState icon={Boxes} title="No images match" />}
-      {byServer(shown).map((server) => {
-        const updates = server.images.filter((image) => image.status === "update").length;
-        return (
-          <Card key={server.id} className="gap-3 pb-0">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Server className="text-muted-foreground size-4" />
-                {server.name}
-              </CardTitle>
-              {updates > 0 && (
-                <CardAction>
-                  <ToneBadge tone="info">
-                    {updates} {updates === 1 ? "update" : "updates"}
-                  </ToneBadge>
-                </CardAction>
-              )}
-            </CardHeader>
-            <ImageTable images={server.images} />
-          </Card>
-        );
-      })}
+      {boxes ? (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {byServer(shown).map((server) => (
+            <ServerBox key={server.id} server={server} />
+          ))}
+        </div>
+      ) : (
+        byServer(shown).map((server) => <ServerServices key={server.id} server={server} named={!serverId} />)
+      )}
     </>
   );
 }

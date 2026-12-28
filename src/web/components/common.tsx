@@ -87,7 +87,7 @@ export function EmptyState({
   );
 }
 
-export function PageHeader({ title, children }: { title: string; children: ReactNode }) {
+export function PageHeader({ title, children }: { title: ReactNode; children: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
