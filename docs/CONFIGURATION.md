@@ -58,10 +58,10 @@ If you unpair an offline agent, run `dockeruc-agent reset --confirm` on the serv
 ### What the agent can access
 
 The agent only sends read requests to Docker unless you allow [container updates](#update-containers) or
-[backups](#backups) on its machine. Updates let it install another build of an image a container already uses, and
-start, stop and restart containers. Backups let it copy and replace the data of containers. It cannot start other
-images or run commands. It reports container, project and image names, digests, image labels and version variables,
-never other environment variables.
+[backups](#backups) on its machine. Updates let it install another build or version of an image a container already
+uses, change that version in the compose file, and start, stop and restart containers. Backups let it copy and replace
+the data of containers. It cannot start other images or run commands. It reports container, project and image names,
+digests, image labels and version variables, never other environment variables.
 
 Access to `docker.sock` still means full control of Docker, and mounting it with `:ro` does not limit that. To
 restrict it, put a socket proxy that allows `containers`, `images`, `info` and `version` in front and point the agent
@@ -87,6 +87,7 @@ Images used by several servers are checked once.
 | Status       | Meaning                                                              |
 | ------------ | -------------------------------------------------------------------- |
 | Update       | A newer version tag exists, or the tag points at a newer build       |
+| New major    | Up to date, but a newer major version exists                         |
 | Waiting      | A newer version exists, but is not old enough yet                    |
 | Pre-release  | A tag like `latest` points at a release candidate or beta            |
 | Up to date   | The newest build of the newest allowed version                       |
@@ -101,6 +102,9 @@ Newer versions are searched among tags of the same form, so `16.4-alpine` is com
 tag. The image menu changes it for one image. Tags without a version, like `latest`, are followed by digest; their
 version is read from the image, or from a version tag with the same digest.
 
+A new major version is listed and notified on its own. `forgejo:15` is still checked for new builds of `15` when `17`
+is out, and each of the two can be skipped separately.
+
 **Minimum age** in **Settings → General** (1 day by default) holds back an update until it is that old. A newer release
 starts the wait again. For moving tags like `latest`, the age counts from when DockerUC saw the tag move.
 
@@ -112,8 +116,8 @@ Changes made in the image menu apply on every server that uses the image.
 
 ### Update containers
 
-DockerUC can install new builds of the tag a container already uses, for example when `latest` or `16-alpine` moves. A
-newer version tag such as `1.27` to `1.29` is only reported, since the tag is set in your compose file.
+DockerUC can install new builds of the tag a container already uses, for example when `latest` or `16-alpine` moves.
+Newer version tags such as `1.27` to `1.29` are only installed [by hand](#change-the-version).
 
 This is off until you allow it on each machine:
 
@@ -137,6 +141,19 @@ images stay on disk until you run `docker image prune`.
 **DockerUC and its agent** update the same way: run an agent on the machine that hosts DockerUC, and both appear in
 **Images** as `dockeruc` and `dockeruc-agent`. DockerUC is unavailable for a few seconds meanwhile. A new agent that
 does not connect within 2 minutes is replaced by the old one.
+
+### Change the version
+
+Where container updates are allowed, the image menu has **Update to** for the newest version of the same major version
+and for a new major one. Automatic updates never do this. It needs an agent newer than 0.2.0.
+
+The agent changes the tag in the compose file and replaces the container. If the new version does not start, both are
+put back. Nothing is changed when the file sets the version with a variable such as `${TAG}`, shares the image between
+services or is not on the machine; change the version by hand then. Services that belong together, such as a server
+and its worker, are updated one by one.
+
+The next `docker compose up` creates the container once more, since its settings changed. Restoring a
+[backup](#backups) from before the update also brings back the old version in the compose file.
 
 ### Start, stop and restart
 
@@ -173,7 +190,7 @@ left out, and so is the compose file. **Partly saved** means something was left 
 
 **Restore** downloads and checks the backup next to the current data first, which needs as much free space again. Only
 then the containers stop, the data is replaced and the earlier versions start. The newer version is not installed again
-automatically. The project must still exist on the server with the same tags in its compose file.
+automatically. The project must still exist on the server with the same images in its compose file.
 
 Backups are encrypted with a key made from `ENCRYPTION_SECRET` before they leave the server, so keep that secret
 somewhere else too. Agents only get temporary links, never the storage credentials. DockerUC does not back up itself;

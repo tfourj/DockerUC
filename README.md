@@ -28,6 +28,7 @@
 - Skip a version, ignore an image or choose which updates to follow for each one
 - Alerts for new updates, installed updates, failed checks and unreachable servers
 - Optional automatic container updates, undone when the new build does not start
+- Install minor and major versions by hand, with the compose file kept in step
 - Optional encrypted S3 backups of a project before its update, with restore
 - Start, stop and restart containers
 - DockerUC and its agents can update themselves
