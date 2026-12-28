@@ -36,6 +36,7 @@ type details struct {
 type mount struct {
 	Type        string
 	Name        string
+	Source      string
 	Destination string
 	RW          bool
 }
@@ -44,6 +45,7 @@ type imageDetails struct {
 	ID           string `json:"Id"`
 	Os           string
 	Architecture string
+	RepoDigests  []string
 	Variant      string
 	Config       object
 	// Manifests are the builds for each platform, when Docker keeps images in containerd.

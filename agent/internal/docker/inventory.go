@@ -170,7 +170,7 @@ func (c *Client) Inventory(ctx context.Context) Inventory {
 	return inv
 }
 
-// withoutTrials leaves out new containers that are not known to work yet. Until then the old one, which is put back
+// withoutTrials leaves out helper containers, and new containers that are not known to work yet. Until then the old one, which is put back
 // if they do not, stands for the service.
 func withoutTrials(all []container) []container {
 	replaced := map[string]bool{}
@@ -181,6 +181,9 @@ func withoutTrials(all []container) []container {
 	}
 	kept := []container{}
 	for _, ctr := range all {
+		if ctr.Labels[helperLabel] != "" {
+			continue
+		}
 		original, old := strings.CutSuffix(name(ctr), oldSuffix)
 		if old {
 			ctr.Names, ctr.State = []string{original}, "running"

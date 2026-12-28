@@ -24,7 +24,7 @@ const (
 	maxBody     = 64 << 20
 )
 
-// Client talks to the Docker Engine API. Only Update and Recover change anything.
+// Client talks to the Docker Engine API. Reading never changes anything.
 type Client struct {
 	http *http.Client
 	// slow has no time limit of its own, for pulling images and stopping containers.
@@ -35,6 +35,13 @@ type Client struct {
 	names map[string]string
 	// swapping is held while a container's name moves to its replacement.
 	swapping sync.RWMutex
+	// StateDir keeps the ids of containers that are stopped for a backup or restore.
+	StateDir string
+	// ServerURL is the address of DockerUC, to recognize its own container.
+	ServerURL string
+	// engaged are the projects that are being changed.
+	engaged   map[string]bool
+	engagedMu sync.Mutex
 	// selfID is the container this agent runs in, once it was looked up.
 	selfID *string
 }
@@ -62,11 +69,12 @@ func NewClient(host string) (*Client, error) {
 	}
 	client := &http.Client{Transport: transport, Timeout: 30 * time.Second}
 	return &Client{
-		http:  client,
-		slow:  &http.Client{Transport: transport},
-		base:  base,
-		host:  host,
-		names: map[string]string{},
+		http:    client,
+		slow:    &http.Client{Transport: transport},
+		base:    base,
+		host:    host,
+		names:   map[string]string{},
+		engaged: map[string]bool{},
 	}, nil
 }
 
@@ -100,11 +108,21 @@ func httpError(resp *http.Response, path string) error {
 
 // request sends a request that changes something and returns the open response when Docker accepted it.
 func (c *Client) request(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(body))
+	if body == nil {
+		return c.stream(ctx, method, path, nil)
+	}
+	return c.stream(ctx, method, path, bytes.NewReader(body))
+}
+
+func (c *Client) stream(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
 	if err != nil {
 		return nil, err
 	}
-	if body != nil {
+	switch {
+	case method == http.MethodPut:
+		req.Header.Set("Content-Type", "application/x-tar")
+	case body != nil:
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.slow.Do(req)
@@ -116,7 +134,7 @@ func (c *Client) request(ctx context.Context, method, path string, body []byte) 
 		return resp, nil
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound && method == http.MethodDelete {
+	if resp.StatusCode == http.StatusNotFound && !strings.Contains(path, "/create") {
 		return nil, errNotFound
 	}
 	return nil, httpError(resp, path)
@@ -134,12 +152,12 @@ func (c *Client) send(ctx context.Context, method, path string, body []byte, tar
 	return json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(target)
 }
 
-func (c *Client) sendJSON(ctx context.Context, path string, value any) error {
+func (c *Client) sendJSON(ctx context.Context, path string, value, target any) error {
 	body, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
-	return c.send(ctx, http.MethodPost, path, body, nil)
+	return c.send(ctx, http.MethodPost, path, body, target)
 }
 
 // pull downloads an image. Docker reports its progress, and an error only at the end of it.

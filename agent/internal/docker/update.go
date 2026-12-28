@@ -145,15 +145,23 @@ func (c *Client) find(ctx context.Context, target Target) ([]details, error) {
 		if c.reachedThrough(d) {
 			return nil, errors.New("the agent reaches Docker through this container")
 		}
-		for _, other := range others {
-			for _, key := range []string{"NetworkMode", "IpcMode", "PidMode"} {
-				if mode := str(other.HostConfig, key); mode == "container:"+d.ID || mode == "container:"+d.name() {
-					return nil, fmt.Errorf("%s shares its network or processes, update both with Compose", other.name())
-				}
-			}
+		if err := d.checkShared(others); err != nil {
+			return nil, err
 		}
 	}
 	return found, nil
+}
+
+// checkShared refuses a container whose network or processes others use, since they would lose them.
+func (d details) checkShared(others []details) error {
+	for _, other := range others {
+		for _, key := range []string{"NetworkMode", "IpcMode", "PidMode"} {
+			if mode := str(other.HostConfig, key); mode == "container:"+d.ID || mode == "container:"+d.name() {
+				return fmt.Errorf("%s shares its network or processes, update both with Compose", other.name())
+			}
+		}
+	}
+	return nil
 }
 
 // reachedThrough reports whether DOCKER_HOST points at this container, for example a socket proxy.
@@ -162,6 +170,11 @@ func (c *Client) reachedThrough(d details) bool {
 	if err != nil || u.Scheme == "unix" {
 		return false
 	}
+	return d.isCalled(u.Hostname())
+}
+
+// isCalled reports whether other containers reach this one under a host name or address.
+func (d details) isCalled(host string) bool {
 	names := []string{d.name(), d.label("com.docker.compose.service"), str(d.Config, "Hostname")}
 	for _, endpoint := range d.NetworkSettings.Networks {
 		names = append(names, str(endpoint, "IPAddress"))
@@ -171,19 +184,54 @@ func (c *Client) reachedThrough(d details) bool {
 			}
 		}
 	}
-	return slices.Contains(names, u.Hostname())
+	return slices.Contains(names, host)
+}
+
+// restoreTag points the tag at the image a container runs. Compose would otherwise start the build that just failed.
+func (c *Client) restoreTag(ctx context.Context, d details) {
+	repo, tag, err := splitImage(str(d.Config, "Image"))
+	if err == nil {
+		err = c.tag(context.WithoutCancel(ctx), d.Image, repo, tag)
+	}
+	if err != nil {
+		log.Printf("could not restore the tag of %s: %v", d.name(), err)
+	}
+}
+
+// fetch pulls one exact build and points the tag at it. platform is set when it is not Docker's own.
+func (c *Client) fetch(ctx context.Context, name, digest string, old imageDetails) (
+	img imageDetails, platform string, err error) {
+	if !digestFormat.MatchString(digest) {
+		return img, "", errors.New("the digest is invalid")
+	}
+	repo, tag, err := splitImage(name)
+	if err != nil {
+		return img, "", err
+	}
+	if platform, err = c.platform(ctx, old); err != nil {
+		return img, "", err
+	}
+	exact := repo + "@" + digest
+	if err := c.pull(ctx, exact, platform); err != nil {
+		return img, "", fmt.Errorf("could not pull the image: %w", err)
+	}
+	if img, err = c.inspectImage(ctx, exact); err != nil {
+		return img, "", fmt.Errorf("could not read the new image: %w", err)
+	}
+	if err := c.tag(ctx, img.ID, repo, tag); err != nil {
+		return img, "", fmt.Errorf("could not tag the new image: %w", err)
+	}
+	return img, platform, nil
 }
 
 // Update pulls one exact build of the image a service already uses and replaces the service's containers with it.
 // When the new container does not come up, the old one is put back.
 func (c *Client) Update(ctx context.Context, target Target) (Outcome, error) {
-	if !digestFormat.MatchString(target.Digest) {
-		return Outcome{}, errors.New("the digest is invalid")
-	}
-	repo, tag, err := splitImage(target.Image)
+	done, err := c.engage(Scope{target.Project, target.Service})
 	if err != nil {
 		return Outcome{}, err
 	}
+	defer done()
 	found, err := c.find(ctx, target)
 	if err != nil {
 		return Outcome{}, err
@@ -199,21 +247,10 @@ func (c *Client) Update(ctx context.Context, target Target) (Outcome, error) {
 			return Outcome{}, fmt.Errorf("could not read the current image: %w", err)
 		}
 	}
-	platform, err := c.platform(ctx, oldImages[found[0].Image])
+	log.Printf("updating %s to %s", found[0].name(), target.Digest)
+	img, platform, err := c.fetch(ctx, target.Image, target.Digest, oldImages[found[0].Image])
 	if err != nil {
 		return Outcome{}, err
-	}
-	exact := repo + "@" + target.Digest
-	log.Printf("updating %s to %s", found[0].name(), exact)
-	if err := c.pull(ctx, exact, platform); err != nil {
-		return Outcome{}, fmt.Errorf("could not pull the image: %w", err)
-	}
-	img, err := c.inspectImage(ctx, exact)
-	if err != nil {
-		return Outcome{}, fmt.Errorf("could not read the new image: %w", err)
-	}
-	if err := c.tag(ctx, img.ID, repo, tag); err != nil {
-		return Outcome{}, fmt.Errorf("could not tag the new image: %w", err)
 	}
 
 	var outcome Outcome
@@ -223,10 +260,7 @@ func (c *Client) Update(ctx context.Context, target Target) (Outcome, error) {
 		}
 		if err := c.replace(ctx, d, oldImages[d.Image], img, platform); err != nil {
 			if !outcome.Updated {
-				// Compose would otherwise start the build that just failed.
-				if tagErr := c.tag(ctx, d.Image, repo, tag); tagErr != nil {
-					log.Printf("could not restore the tag of %s: %v", target.Image, tagErr)
-				}
+				c.restoreTag(ctx, d)
 			}
 			var failed rolledBackError
 			outcome.RolledBack = errors.As(err, &failed)
@@ -271,7 +305,7 @@ func (c *Client) create(ctx context.Context, d details, old, next imageDetails, 
 	}
 	for network, endpoint := range rest {
 		request := object{"Container": created.ID, "EndpointConfig": endpoint}
-		if err := c.sendJSON(ctx, "/networks/"+url.PathEscape(network)+"/connect", request); err != nil {
+		if err := c.sendJSON(ctx, "/networks/"+url.PathEscape(network)+"/connect", request, nil); err != nil {
 			return created.ID, fmt.Errorf("could not connect network %s: %w", network, err)
 		}
 	}
@@ -419,6 +453,10 @@ func (c *Client) self(ctx context.Context) (string, error) {
 // Recover finishes updates that were interrupted, for example by a restart of the machine. It also removes the agent
 // that this one replaced, so it runs once this agent is connected.
 func (c *Client) Recover(ctx context.Context) error {
+	return errors.Join(c.recoverUpdates(ctx), c.recoverStopped(ctx))
+}
+
+func (c *Client) recoverUpdates(ctx context.Context) error {
 	var all []container
 	if err := c.get(ctx, "/containers/json?all=1", &all); err != nil {
 		return err

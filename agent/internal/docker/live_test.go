@@ -141,6 +141,12 @@ func TestLiveUpdate(t *testing.T) {
 	const name = "duc-live-app-1"
 	run(t, "exec", name, "sh", "-c", "echo kept > /data/f; echo kept > /anonymous/f")
 	before := run(t, "inspect", "--format", facts, name)
+	// Compose does not know it as anonymous any more once the container was replaced.
+	anonymous := before[strings.LastIndex(before, " ")+1:]
+	t.Cleanup(func() {
+		quiet("compose", "-p", "duc-live", "down", "-v", "-t", "1")
+		quiet("volume", "rm", anonymous)
+	})
 	target := Target{Project: "duc-live", Service: "app", Image: liveRegistry + "/duc-live/app:latest"}
 	update := func(digest string) (Outcome, error) {
 		target.Digest = digest
