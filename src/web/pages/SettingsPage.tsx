@@ -145,11 +145,11 @@ function GeneralTab({ data, onSave }: { data: SettingsResponse; onSave: (p: Part
             onChange={(v) => setS({ ...s, eventRetentionDays: v })}
           />
           <div className="sm:col-span-2">
-            <SwitchRow label="One notification per server" help="Off sends one for each image">
+            <SwitchRow label="Group updates in one notification" help="Off sends one for each image">
               <Switch
                 checked={s.groupUpdates}
                 onCheckedChange={(groupUpdates) => setS({ ...s, groupUpdates })}
-                aria-label="One notification per server"
+                aria-label="Group updates in one notification"
               />
             </SwitchRow>
           </div>

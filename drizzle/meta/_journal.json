@@ -50,6 +50,13 @@
       "when": 1798493583998,
       "tag": "0006_separate_offers",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1798494737946,
+      "tag": "0007_sent_notifications",
+      "breakpoints": true
     }
   ]
 }

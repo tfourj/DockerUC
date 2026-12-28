@@ -22,6 +22,7 @@ DockerUC/
 │   │   ├── env.ts, logger.ts        Env vars, generated secrets, JSON logging, log buffer
 │   │   ├── settings.ts, secrets.ts  App settings, encryption box and server signing key
 │   │   ├── events.ts, cli.ts        Event log, recovery commands
+│   │   ├── event-groups.ts          Holds related events for a moment and sends them as one
 │   │   ├── maintenance.ts           Removes old events, tokens and unused images
 │   │   ├── http/                    Security headers and the same-origin check
 │   │   ├── db/                      Drizzle schema and SQLite client

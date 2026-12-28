@@ -7,7 +7,7 @@ import { registryAuth } from "../registry/auth";
 import { RegistryClient } from "../registry/client";
 import { getSettings } from "../settings";
 import { imageVersion, newestTag, parseTag, versionTagsFor, type TagPolicy } from "../../shared/images";
-import { notifyUpdates } from "./notify";
+import { notifyDueUpdates } from "./notify";
 import { runAutoUpdates } from "./updates";
 import { imageRows, usedImageKeys, type ImageRow } from "./view";
 
@@ -165,7 +165,7 @@ export function checkProgress() {
 let queue: Promise<void> = Promise.resolve();
 
 /**
- * Looks the images up in their registries, then notifies about updates found. Ignored images are left out.
+ * Looks the images up in their registries. Updates found are notified a little later. Ignored images are left out.
  * With `onlyNew`, images that were checked before are not looked up again.
  */
 export function checkImages(keys: string[], opts: { onlyNew?: boolean } = {}): Promise<void> {
@@ -185,7 +185,7 @@ export function checkImages(keys: string[], opts: { onlyNew?: boolean } = {}): P
         }
       };
       await Promise.all(Array.from({ length: CONCURRENCY }, worker));
-      notifyUpdates(keys);
+      notifyDueUpdates();
       notifyFailed(failed);
       runAutoUpdates();
     })
@@ -238,8 +238,7 @@ export function dueRetries(
 function tick() {
   runAutoUpdates();
   if (checkProgress().running) return;
-  // Updates that waited long enough since the last check.
-  notifyUpdates(usedImageKeys());
+  notifyDueUpdates();
   const rows = imageRows(usedImageKeys()).filter((row) => !row.ignored);
   const { imageCheckMinutes, failedChecksBeforeAlert } = getSettings();
   const due = new Set([

@@ -1,75 +1,109 @@
-import { eq } from "drizzle-orm";
-import { db } from "../db/client";
-import { containers } from "../db/schema";
 import { emitEvent } from "../events";
+import { list, unique } from "../event-groups";
 import { getSettings } from "../settings";
 import { describeUpdate, serviceLabel, type Offer } from "../../shared/images";
 import { compareNames } from "../../shared/sort";
-import { evaluateRow, serviceRows, updatePlan, type ContainerRow } from "./view";
+import { saveServiceUpdate } from "./updates";
+import { evaluateRow, isUpdating, serviceRows, updatePlan, type ServiceRow } from "./view";
 
-type Update = { container: ContainerRow; serverName: string; offer: Offer };
+/** New updates wait until none was found for this long, so that those found or installed meanwhile are no message. */
+export const UPDATES_QUIET_MS = 5 * 60_000;
+/** They are sent at the latest after this long. */
+export const UPDATES_MAX_MS = 15 * 60_000;
+/** Sent updates remembered per service. */
+const MAX_NOTIFIED = 50;
 
-const unique = (values: string[]) => [...new Set(values.filter(Boolean))].join(", ");
+type Update = { row: ServiceRow; offer: Offer };
 
-function line({ container, offer }: Update): string {
-  return `${serviceLabel(container)}: ${describeUpdate(offer)}`;
+const change = ({ row, offer }: Update) => `${row.container.imageKey} ${describeUpdate(offer)}`;
+const join = (values: string[]) => unique(values).join(", ");
+
+/** One line per service on one server. On several servers, one line per image that names them. */
+function describe(updates: Update[], serverCount: number): string {
+  if (serverCount === 1) {
+    return updates.map(({ row, offer }) => `${serviceLabel(row.container)}: ${describeUpdate(offer)}`).join("\n");
+  }
+  const lines = [...Map.groupBy(updates, change).values()].map((same) => {
+    const services = unique(same.map(({ row }) => row.container.service));
+    const servers = unique(same.map(({ row }) => row.server.name));
+    return `${services.join(", ")}: ${describeUpdate(same[0]!.offer)} (${servers.join(", ")})`;
+  });
+  return lines.join("\n");
 }
 
 function emitUpdates(updates: Update[]) {
-  const [first] = updates;
-  const { serverId } = first!.container;
-  const { serverName, offer } = first!;
-  const lines = updates.map(line).join("\n");
-  const single = updates.length === 1;
+  const { row, offer } = updates[0]!;
+  const servers = unique(updates.map((u) => u.row.server.name));
+  const serverIds = unique(updates.map((u) => u.row.server.id));
+  const services = unique(updates.map((u) => u.row.container.service));
+  const where = serverIds.length === 1 ? servers[0]! : `${serverIds.length} servers`;
+  const message = describe(updates, serverIds.length);
+  const single = updates.every((update) => change(update) === change(updates[0]!));
   emitEvent({
     type: "update_available",
-    serverId,
-    title: single
-      ? `Update for ${first!.container.service} on ${serverName}`
-      : `${updates.length} updates on ${serverName}`,
-    message: lines,
+    serverId: serverIds.length === 1 ? row.server.id : null,
+    title:
+      single && (updates.length === 1 || serverIds.length > 1)
+        ? `Update for ${list(services)} on ${where}`
+        : `${updates.length} updates on ${where}`,
+    message,
     data: {
-      server: serverName,
-      project: unique(updates.map((u) => u.container.project)),
-      service: unique(updates.map((u) => u.container.service)),
-      image: unique(updates.map((u) => u.container.image)),
+      server: servers.join(", "),
+      ...(serverIds.length > 1 ? { servers, serverIds } : {}),
+      project: join(updates.map((u) => u.row.container.project)),
+      service: services.join(", "),
+      image: join(updates.map((u) => u.row.container.image)),
       current: single ? offer.current : null,
       latest: single ? offer.latest : null,
-      updates: lines,
+      updates: message,
       count: updates.length,
     },
   });
 }
 
-/** Sends updates of these images that were not sent before, one notification per server or per image. */
-export function notifyUpdates(keys: string[]) {
-  if (!keys.length) return;
-  const updates: Update[] = [];
-  for (const row of serviceRows()) {
-    const { container, server, image } = row;
-    if (!container.imageKey || !keys.includes(container.imageKey)) continue;
-    const { offers } = evaluateRow(container, image);
+function unsentUpdates(): Update[] {
+  const updates = serviceRows().flatMap((row) => {
+    const { container, image, update } = row;
+    // One that is being installed is reported when it is done or failed, like an automatic update.
+    if (isUpdating(update)) return [];
     const { auto, build } = updatePlan(row);
-    // An automatic update is reported when it is done or failed.
-    const found = offers.filter(({ status, target }) => status === "update" && !(auto && build?.digest === target));
-    const unsent = found.filter(({ target }) => !container.notified.includes(target));
-    if (!unsent.length) continue;
-    updates.push(...unsent.map((offer) => ({ container, serverName: server.name, offer })));
-    const known = container.notified.filter((target) => offers.some((offer) => offer.target === target));
-    const notified = [...known, ...unsent.map(({ target }) => target)];
-    db.update(containers).set({ notified }).where(eq(containers.id, container.id)).run();
-  }
-  updates.sort(
-    ({ container: a, serverName: x }, { container: b, serverName: y }) =>
-      compareNames(x, y) || compareNames(serviceLabel(a), serviceLabel(b)),
+    return evaluateRow(container, image)
+      .offers.filter(({ status, target }) => status === "update" && !(auto && build?.digest === target))
+      .filter(({ target }) => !update?.notified.includes(target))
+      .map((offer) => ({ row, offer }));
+  });
+  return updates.sort(
+    ({ row: a }, { row: b }) =>
+      compareNames(a.server.name, b.server.name) ||
+      compareNames(serviceLabel(a.container), serviceLabel(b.container)),
   );
+}
 
-  const { groupUpdates } = getSettings();
-  const groups = new Map<string, Update[]>();
-  for (const update of updates) {
-    const { container } = update;
-    const id = groupUpdates ? container.serverId : `${container.serverId} ${container.imageKey}`;
-    groups.set(id, [...(groups.get(id) ?? []), update]);
+/** Sends all updates that were not sent before, together or as one notification per image. */
+export function notifyUpdates(updates = unsentUpdates()) {
+  for (const [{ container, update }, found] of Map.groupBy(updates, ({ row }) => row)) {
+    const notified = [...(update?.notified ?? []), ...found.map(({ offer }) => offer.target)].slice(-MAX_NOTIFIED);
+    saveServiceUpdate(container, { notified });
   }
-  for (const group of groups.values()) emitUpdates(group);
+  if (!updates.length) return;
+  if (getSettings().groupUpdates) return emitUpdates(updates);
+  for (const group of Map.groupBy(updates, ({ row }) => row.container.imageKey).values()) emitUpdates(group);
+}
+
+let waiting: { known: Set<string>; startedAt: number; changedAt: number } | null = null;
+
+/** Runs regularly and sends updates once they waited long enough. */
+export function notifyDueUpdates(now = Date.now()) {
+  const updates = unsentUpdates();
+  if (!updates.length) {
+    waiting = null;
+    return;
+  }
+  const ids = updates.map(({ row, offer }) => `${row.container.id} ${offer.target}`);
+  waiting ??= { known: new Set(), startedAt: now, changedAt: now };
+  if (ids.some((id) => !waiting!.known.has(id))) waiting.changedAt = now;
+  for (const id of ids) waiting.known.add(id);
+  if (now - waiting.changedAt < UPDATES_QUIET_MS && now - waiting.startedAt < UPDATES_MAX_MS) return;
+  waiting = null;
+  notifyUpdates(updates);
 }

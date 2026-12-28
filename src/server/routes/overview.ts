@@ -13,14 +13,15 @@ const DAY = 86_400_000;
 export function updatesPerDay(days: number, now = Date.now()) {
   const start = Math.floor(now / DAY) * DAY - (days - 1) * DAY;
   const rows = db
-    .select({ createdAt: events.createdAt })
+    .select({ createdAt: events.createdAt, data: events.data })
     .from(events)
     .where(and(eq(events.type, "image_updated"), gte(events.createdAt, new Date(start))))
     .all();
   const buckets = Array.from({ length: days }, (_, i) => ({ day: start + i * DAY, updates: 0 }));
   for (const row of rows) {
     const bucket = buckets[Math.floor((row.createdAt.getTime() - start) / DAY)];
-    if (bucket) bucket.updates++;
+    // The same update on several servers is one event.
+    if (bucket) bucket.updates += Number(row.data?.count) || 1;
   }
   return buckets;
 }

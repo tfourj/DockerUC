@@ -28,7 +28,7 @@ read Docker, the patterns in `excluded_images` and `excluded_containers`, `auto_
 
 **`agents`** one per server: `public_key` (Ed25519, signs the handshake), `mode` (`binary` or `docker`), version, os,
 arch, hostname, update state, `auto_update`, and what was allowed on the machine:
-`can_update`, `can_control` and `can_backup`.
+`can_update`, `can_control` and `can_backup`. `disconnect_notified` is set while it is reported as disconnected.
 
 **`enrollment_tokens`** one-time install tokens, stored as SHA-256 only, 15 minutes valid.
 
@@ -45,11 +45,10 @@ arch, hostname, update state, `auto_update`, and what was allowed on the machine
 | `image`                     | As written in the Compose file                              |
 | `image_key`                 | Row in `images`, null when there is no tag to follow        |
 | `image_id`, `digests`, `version`, `source_url` | What is installed                        |
-| `notified`                  | Updates already notified, so each is sent once              |
 
 **`service_updates`** one row per server, project and service: its own `auto_update` and `backup_mode` choice and
-the `status`, `target` (a digest, or `tag:` and a version) and error of its last container update. Kept when the
-service is gone for a while.
+the `status`, `target` (a digest, or `tag:` and a version) and error of its last container update. `notified` lists the
+updates already notified. Kept when the service is gone for a while, so each update is sent once.
 
 **`images`** what the registry offers for each `registry/repository:tag`, shared by all servers
 

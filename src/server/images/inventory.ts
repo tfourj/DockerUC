@@ -1,9 +1,11 @@
 import { eq, inArray } from "drizzle-orm";
 import { db } from "../db/client";
 import { containers, images, servers } from "../db/schema";
-import { emitEvent } from "../events";
-import { imageKey, imageVersion, parseImageRef, shortDigest } from "../../shared/images";
+import { list, queueGrouped, unique } from "../event-groups";
+import { emitEvent, type EmitInput } from "../events";
+import { imageKey, imageVersion, parseImageRef, serviceLabel, shortDigest } from "../../shared/images";
 import { isExcluded } from "../../shared/exclude";
+import { compareNames } from "../../shared/sort";
 import type { Inventory, InventoryItem } from "../../shared/images";
 import { queueImageChecks } from "./checker";
 
@@ -40,19 +42,48 @@ function toRow(serverId: string, item: InventoryItem) {
 type Row = ReturnType<typeof toRow>;
 type Existing = typeof containers.$inferSelect;
 
-/** Records that a service now runs another build of the same image, usually after a pull. */
-function emitUpdated(serverName: string, before: Existing, after: Row) {
+type Updated = { serverId: string; serverName: string; before: Existing; after: Row };
+
+function versions({ before, after }: Pick<Updated, "before" | "after">) {
   const current = before.version ?? before.tag ?? shortDigest(before.imageId);
   const latest = after.version ?? after.tag ?? shortDigest(after.imageId);
-  const label = after.project ? `${after.project}/${after.service}` : after.service;
+  return { current, latest };
+}
+
+/** The event for services that got the same update, usually on several servers. */
+function updatedEvent(updates: Updated[]): EmitInput {
+  const { after } = updates[0]!;
+  const { current, latest } = versions(updates[0]!);
+  const servers = unique(updates.map((u) => u.serverName)).sort(compareNames);
+  const serverIds = unique(updates.map((u) => u.serverId));
+  const services = unique(updates.map((u) => u.after.service));
+  const labels = unique(updates.map((u) => serviceLabel(u.after)));
+  const single = serverIds.length === 1;
   const change = current === latest ? `got a new build of ${current}` : `went from ${current} to ${latest}`;
-  emitEvent({
+  return {
     type: "image_updated",
-    serverId: after.serverId,
-    title: `${after.service} updated on ${serverName}`,
-    message: `${label} on ${serverName} ${change}`,
-    data: { server: serverName, project: after.project, service: after.service, image: after.image, current, latest },
-  });
+    serverId: single ? after.serverId : null,
+    title: `${list(services)} updated on ${single ? servers[0] : `${serverIds.length} servers`}`,
+    message: `${list(single ? labels : services)} on ${list(servers)} ${change}`,
+    data: {
+      server: servers.join(", "),
+      ...(single ? {} : { servers, serverIds }),
+      project: unique(updates.map((u) => u.after.project)).join(", "),
+      service: services.join(", "),
+      image: after.image,
+      current,
+      latest,
+      count: updates.length,
+    },
+  };
+}
+
+/** Records that a service now runs another build of the same image, usually after a pull. */
+function queueUpdated(update: Updated) {
+  const { serverId, after } = update;
+  const { current, latest } = versions(update);
+  const key = `${serverId}\n${after.project}\n${after.service}`;
+  queueGrouped(`image_updated ${after.image} ${current} ${latest}`, key, update, updatedEvent);
 }
 
 /** Same repository: a service switched to a different image was changed, not updated. */
@@ -134,7 +165,7 @@ export function saveInventory(serverId: string, inventory: Inventory, now = new 
       data: { server: server.name },
     });
   }
-  for (const { before, after } of updated) emitUpdated(server.name, before, after);
+  for (const change of updated) queueUpdated({ serverId, serverName: server.name, ...change });
   queueImageChecks([...imagesInUse.keys()], { onlyNew: true });
 }
 

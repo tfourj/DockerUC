@@ -203,10 +203,10 @@ describe("container updates", () => {
 
   test("available updates are only notified when they are not installed automatically", () => {
     auto(true);
-    notifyUpdates([KEY]);
+    notifyUpdates();
     expect(eventsOf("update_available")).toHaveLength(0);
     auto(false);
-    notifyUpdates([KEY]);
+    notifyUpdates();
     expect(eventsOf("update_available")).toHaveLength(1);
   });
 });

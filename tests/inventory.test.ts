@@ -3,9 +3,11 @@ import { eq } from "drizzle-orm";
 import { db } from "../src/server/db/client";
 import { containers, events, images, servers } from "../src/server/db/schema";
 import { dueImages, dueRetries, lookUp, notifyFailed } from "../src/server/images/checker";
+import { flushGroups } from "../src/server/event-groups";
 import { saveInventory } from "../src/server/images/inventory";
-import { notifyUpdates } from "../src/server/images/notify";
+import { notifyDueUpdates, notifyUpdates, UPDATES_MAX_MS, UPDATES_QUIET_MS } from "../src/server/images/notify";
 import { imageRows, listImages } from "../src/server/images/view";
+import { updatesPerDay } from "../src/server/routes/overview";
 import type { RegistryClient } from "../src/server/registry/client";
 import { updateSettings } from "../src/server/settings";
 import type { InventoryItem } from "../src/shared/images";
@@ -40,6 +42,8 @@ const checked = (set: Partial<typeof images.$inferInsert>) =>
   db.update(images).set({ checkedAt: new Date(), ...set }).where(eq(images.key, KEY)).run();
 
 beforeEach(() => {
+  flushGroups();
+  db.delete(events).run();
   db.delete(images).run();
   db.delete(servers).run();
   serverId = db.insert(servers).values({ name: "nas" }).returning().get().id;
@@ -66,9 +70,30 @@ describe("inventory", () => {
   test("an update is reported, a switch to another image is not", () => {
     report([item()]);
     report([item({ imageId: NEW, digests: [NEW], env: { NGINX_VERSION: "1.29.0" } })]);
+    flushGroups();
     expect(eventsOf("image_updated").map((e) => e.message)).toEqual(["web/nginx on nas went from 1.27.3 to 1.29.0"]);
     report([item({ image: "caddy:2", imageId: OLD, digests: [OLD] })]);
+    flushGroups();
     expect(eventsOf("image_updated").length).toBe(1);
+  });
+
+  test("the same update on several servers is one event", () => {
+    const other = db.insert(servers).values({ name: "pi" }).returning().get().id;
+    const after = item({ imageId: NEW, digests: [NEW], env: { NGINX_VERSION: "1.29.0" } });
+    for (const id of [serverId, other]) {
+      saveInventory(id, { dockerVersion: "29", error: "", items: [item()] });
+      saveInventory(id, { dockerVersion: "29", error: "", items: [after] });
+    }
+    flushGroups();
+    const sent = db.select().from(events).where(eq(events.type, "image_updated")).all();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      serverId: null,
+      title: "nginx updated on 2 servers",
+      message: "nginx on nas and pi went from 1.27.3 to 1.29.0",
+      data: { count: 2 },
+    });
+    expect(updatesPerDay(1)[0]!.updates).toBe(2);
   });
 
   test("a server that pulled a build newer than the last check is not shown as outdated", () => {
@@ -83,24 +108,83 @@ describe("update notifications", () => {
   test("each update is sent once and grouped by server", () => {
     report([item(), item({ service: "proxy" })]);
     checked({ digest: NEW, version: "1.29.0" });
-    notifyUpdates([KEY]);
-    notifyUpdates([KEY]);
+    notifyUpdates();
+    notifyUpdates();
     const sent = eventsOf("update_available");
     expect(sent.length).toBe(1);
     expect(sent[0]!.title).toBe("2 updates on nas");
     expect(sent[0]!.message).toBe("web/nginx: 1.27.3 → 1.29.0\nweb/proxy: 1.27.3 → 1.29.0");
 
     checked({ digest: `sha256:${"c".repeat(64)}`, version: "1.29.1" });
-    notifyUpdates([KEY]);
+    notifyUpdates();
     expect(eventsOf("update_available").length).toBe(2);
+  });
+
+  test("a service that was gone for a while does not send its update again", () => {
+    report([item()]);
+    checked({ digest: NEW, version: "1.29.0" });
+    notifyUpdates();
+    report([]);
+    report([item()]);
+    notifyUpdates();
+    expect(eventsOf("update_available")).toHaveLength(1);
+  });
+
+  test("updates on several servers are one notification with a line per image", () => {
+    const other = db.insert(servers).values({ name: "pi" }).returning().get().id;
+    const cache = item({ service: "cache", image: "redis:7", env: {} });
+    report([item()]);
+    saveInventory(other, { dockerVersion: "29", error: "", items: [item(), cache] });
+    checked({ digest: NEW, version: "1.29.0" });
+    const all = () => db.select().from(events).where(eq(events.type, "update_available")).all();
+    notifyUpdates();
+    expect(all()).toHaveLength(1);
+    expect(all()[0]).toMatchObject({
+      serverId: null,
+      title: "Update for nginx on 2 servers",
+      message: "nginx: 1.27.3 → 1.29.0 (nas, pi)",
+      data: { server: "nas, pi", current: "1.27.3", latest: "1.29.0", count: 2 },
+    });
+    expect((all()[0]!.data as { serverIds: string[] }).serverIds.sort()).toEqual([serverId, other].sort());
+  });
+
+  test("new updates wait for more, and are dropped once installed", () => {
+    report([item(), item({ service: "proxy" })]);
+    checked({ digest: NEW, version: "1.29.0" });
+    const start = Date.now();
+    notifyDueUpdates(start);
+    notifyDueUpdates(start + UPDATES_QUIET_MS - 1);
+    expect(eventsOf("update_available")).toHaveLength(0);
+    report([item({ imageId: NEW, digests: [NEW] }), item({ service: "proxy" })]);
+    notifyDueUpdates(start + UPDATES_QUIET_MS);
+    expect(eventsOf("update_available").map((event) => event.message)).toEqual(["web/proxy: 1.27.3 → 1.29.0"]);
+    notifyDueUpdates(start + 10 * UPDATES_MAX_MS);
+    expect(eventsOf("update_available")).toHaveLength(1);
+  });
+
+  test("a steady stream of new updates is not held back forever", () => {
+    checked({});
+    const start = Date.now();
+    const services: InventoryItem[] = [];
+    const step = UPDATES_QUIET_MS - 1000;
+    for (let at = 0; at < UPDATES_MAX_MS + step; at += step) {
+      services.push(item({ service: `s${at}` }));
+      report(services);
+      checked({ digest: NEW, version: "1.29.0" });
+      notifyDueUpdates(start + at);
+    }
+    expect(eventsOf("update_available")).toHaveLength(1);
+    // Leaves nothing waiting for the next test.
+    notifyUpdates();
+    notifyDueUpdates();
   });
 
   test("skipped and ignored updates are not sent", () => {
     report([item()]);
     checked({ digest: NEW, skipped: [NEW] });
-    notifyUpdates([KEY]);
+    notifyUpdates();
     checked({ skipped: [], ignored: true });
-    notifyUpdates([KEY]);
+    notifyUpdates();
     expect(eventsOf("update_available")).toEqual([]);
   });
 });
@@ -151,15 +235,15 @@ describe("image checks", () => {
     const set = (values: Partial<typeof images.$inferInsert>) =>
       db.update(images).set({ checkedAt: new Date(), ...values }).where(eq(images.key, key)).run();
     set({ digest: OLD, newestMajor: "2" });
-    notifyUpdates([key]);
+    notifyUpdates();
     set({ digest: NEW, version: "1.29.0" });
-    notifyUpdates([key]);
-    notifyUpdates([key]);
+    notifyUpdates();
+    notifyUpdates();
     const sent = eventsOf("update_available").map((event) => event.message);
     expect(sent.sort()).toEqual(["web/nginx: 1 → 2", "web/nginx: 1.27.3 → 1.29.0"]);
     // Once the build is installed, the major version is not sent again.
     report([item({ image: "nginx:1", digests: [NEW], imageId: NEW })]);
-    notifyUpdates([key]);
+    notifyUpdates();
     expect(eventsOf("update_available")).toHaveLength(2);
     expect(listImages(serverId)[0]!.status).toBe("major");
   });
@@ -187,11 +271,11 @@ describe("image checks", () => {
     updateSettings({ minAgeDays: 1 });
     report([item()]);
     checked({ digest: NEW, version: "1.29.0", digestSince: new Date() });
-    notifyUpdates([KEY]);
+    notifyUpdates();
     expect(listImages(serverId)[0]!.status).toBe("waiting");
     expect(eventsOf("update_available").length).toBe(0);
     checked({ digestSince: new Date(Date.now() - 25 * 3600_000) });
-    notifyUpdates([KEY]);
+    notifyUpdates();
     expect(eventsOf("update_available").length).toBe(1);
   });
 

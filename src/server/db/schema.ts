@@ -145,6 +145,8 @@ export const agents = sqliteTable("agents", {
   arch: text(),
   hostname: text(),
   connected: bool().notNull().default(false),
+  /** It was reported as disconnected, so its return is news. */
+  disconnectNotified: bool().notNull().default(false),
   lastSeenAt: ts(),
   enrolledAt: ts().notNull().default(now),
   autoUpdate: bool().notNull().default(true),
@@ -215,8 +217,6 @@ export const containers = sqliteTable(
     version: text(),
     sourceUrl: text(),
     imageCreatedAt: ts(),
-    /** Updates already notified, so each is sent once. */
-    notified: text({ mode: "json" }).$type<string[]>().notNull().default([]),
     updatedAt: ts().notNull().default(now),
   },
   (t) => [
@@ -243,6 +243,8 @@ export const serviceUpdates = sqliteTable(
     /** Digest of the build being installed or that failed. */
     target: text(),
     error: text(),
+    /** Available updates already notified, so each is sent once, even if the service was gone for a while. */
+    notified: text({ mode: "json" }).$type<string[]>().notNull().default([]),
     /** Failure already notified, so each is sent once. */
     notifiedTarget: text(),
     changedAt: ts(),

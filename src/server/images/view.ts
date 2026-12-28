@@ -76,10 +76,9 @@ function serialize(row: ServiceRow, busy: ReturnType<typeof busyProjects>) {
   const plan = updatePlan(row);
   const evaluation = evaluateRow(container, image);
   const failed = update?.error && evaluation.offers.some(({ target }) => target === update.target);
-  const { notified, ...rest } = container;
   const ref = parseImageRef(container.image);
   return {
-    ...rest,
+    ...container,
     serverName: server.name,
     ...evaluation,
     registryUrl: ref ? registryUrl(ref) : null,
