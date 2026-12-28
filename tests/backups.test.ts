@@ -1,8 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { createCipheriv, randomBytes } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { eq } from "drizzle-orm";
 import { createEnrollmentToken } from "../src/server/agents/enroll";
 import { checkBackups } from "../src/server/backups/jobs";
 import { saveStorage } from "../src/server/backups/storage";
+import { readBackup, verifyProgress } from "../src/server/backups/verify";
 import { generateSigningKey } from "../src/server/crypto/signing";
 import { db } from "../src/server/db/client";
 import { backups, commands, events, images, servers, settings } from "../src/server/db/schema";
@@ -17,7 +20,7 @@ const digest = (char: string) => `sha256:${char.repeat(64)}`;
 const [OLD, NEW] = [digest("a"), digest("b")];
 
 /** A storage that accepts everything. */
-const objects = new Map<string, string>();
+const objects = new Map<string, Buffer>();
 let storage: ReturnType<typeof Bun.serve>;
 let refuse = false;
 let serverId: string;
@@ -83,13 +86,14 @@ beforeAll(async () => {
     async fetch(request) {
       const { pathname } = new URL(request.url);
       if (refuse) return new Response("<Error><Code>AccessDenied</Code></Error>", { status: 403 });
-      if (request.method === "PUT") objects.set(pathname, await request.text());
+      if (request.method === "PUT") objects.set(pathname, Buffer.from(await request.arrayBuffer()));
       else if (request.method === "DELETE") {
         objects.delete(pathname);
         return new Response(null, { status: 204 });
       }
       const content = objects.get(pathname);
-      return content === undefined ? new Response("", { status: 404 }) : new Response(content);
+      if (!content) return new Response("<Error><Code>NoSuchKey</Code></Error>", { status: 404 });
+      return new Response(new Uint8Array(content));
     },
   });
 });
@@ -268,6 +272,75 @@ describe("backups", () => {
     db.insert(backups).values({ ...scope, status: "done", path: "p", stop: false, images: [] }).run();
     db.delete(servers).run();
     expect(list()[0]).toMatchObject({ serverId: null, serverName: "nas" });
+  });
+});
+
+describe("verifying a backup", () => {
+  const seal = (key: Buffer, data: Buffer, index: number, last: boolean) => {
+    const nonce = randomBytes(12);
+    const place = Buffer.alloc(9);
+    place.writeUInt32BE(index, 4);
+    place[8] = last ? 1 : 0;
+    const cipher = createCipheriv("aes-256-gcm", key, nonce).setAAD(place);
+    return Buffer.concat([nonce, cipher.update(data), cipher.final(), cipher.getAuthTag()]);
+  };
+
+  /** Uploads a backup of 100 kB in two objects. */
+  async function upload() {
+    await backupRoutes.request("/", post({ serverId, project: "web", service: "" }));
+    const { id, payload } = agent.receive();
+    const { key, links: targets } = links(payload.id).payload!;
+    const zip = gzipSync(randomBytes(50_000).toString("hex"));
+    const parts = [zip.subarray(0, 30_000), zip.subarray(30_000)];
+    for (const [i, part] of parts.entries()) {
+      const body = seal(Buffer.from(key, "base64url"), part, i, i === 1);
+      await fetch(targets[i]!, { method: "PUT", body: new Uint8Array(body) });
+    }
+    agent.send({ type: "ack", id, ok: true, result: { ...done, chunks: 2 } });
+    return payload.id as string;
+  }
+
+  async function verify(id: string) {
+    expect((await backupRoutes.request(`/${id}/verify`, post())).status).toBe(200);
+    expect(verifyProgress(id)).toEqual({ done: 0, total: 2 });
+    expect((await backupRoutes.request(`/${id}/verify`, post())).status).toBe(409);
+    while (verifyProgress(id)) await Bun.sleep(5);
+    return list()[0]!;
+  }
+
+  test("reads what the Go agent writes", async () => {
+    // Written by backup.Writer with a key of 32 times 7.
+    const object = "h515B+zar8P/0qKrH2ywOZIc9IruJ2rkWv1YR9wD1oP4zlkR9v/JC9OQqtx6HCTM85hEREN4YvHPfRYxwFFammol84dNIyhx3g==";
+    const read = async () => Buffer.from(object, "base64");
+    expect(await readBackup(Buffer.alloc(32, 7), 1, read)).toBe("hello from the agent".length);
+    expect(readBackup(Buffer.alloc(32, 8), 1, read)).rejects.toThrow("damaged");
+    expect(readBackup(Buffer.alloc(32, 7), 2, read)).rejects.toThrow("damaged");
+  });
+
+  test("a complete backup is confirmed with its unpacked size", async () => {
+    const id = await upload();
+    expect(await verify(id)).toMatchObject({ verifyResult: "ok", verifyError: null, unpackedSize: 100_000 });
+    expect(eventsOf("backup_failed")).toHaveLength(0);
+  });
+
+  test("missing, swapped and changed parts are found and reported", async () => {
+    const id = await upload();
+    const [[first, a], [second, b]] = [...objects] as [[string, Buffer], [string, Buffer]];
+    objects.set(first, b).set(second, a);
+    expect(await verify(id)).toMatchObject({ verifyResult: "damaged" });
+    objects.set(first, a).delete(second);
+    expect(await verify(id)).toMatchObject({ verifyResult: "damaged", status: "done" });
+    expect(list()[0]!.verifyError).toContain("missing");
+    expect(eventsOf("backup_failed")).toHaveLength(2);
+    objects.set(second, b);
+    expect(await verify(id)).toMatchObject({ verifyResult: "ok" });
+  });
+
+  test("a storage that does not answer does not make it damaged", async () => {
+    const id = await upload();
+    refuse = true;
+    expect(await verify(id)).toMatchObject({ verifyResult: "unknown" });
+    expect(eventsOf("backup_failed")).toHaveLength(0);
   });
 });
 

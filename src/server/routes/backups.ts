@@ -4,6 +4,7 @@ import { z } from "zod";
 import { agentHub } from "../agents/hub";
 import { deleteBackup, scopeLabel, scopeName, startBackup, startRestore } from "../backups/jobs";
 import { publicStorage, removeStorage, saveStorage, storageInput } from "../backups/storage";
+import { startVerify, verifyProgress } from "../backups/verify";
 import { db } from "../db/client";
 import { agents, backups } from "../db/schema";
 import { errorMessage, parseBody } from "./util";
@@ -17,7 +18,7 @@ backupRoutes.get("/", (c) => {
     const scope = serverId ? { ...row, serverId } : null;
     const name = scope ? scopeName(scope) : scopeLabel(row);
     const updateName = update && (scope ? scopeName(scope, update.service) : update.service);
-    return { ...row, name, updateName };
+    return { ...row, name, updateName, verifying: verifyProgress(row.id) };
   });
   return c.json({ backups: list, storage: publicStorage() });
 });
@@ -57,6 +58,13 @@ backupRoutes.post("/:id/restore", (c) => {
   const backup = findBackup(c.req.param("id"));
   if (!backup) return c.json({ error: "not found" }, 404);
   const error = startRestore(backup);
+  return error ? c.json({ error }, 409) : c.json({ ok: true });
+});
+
+backupRoutes.post("/:id/verify", (c) => {
+  const backup = findBackup(c.req.param("id"));
+  if (!backup) return c.json({ error: "not found" }, 404);
+  const error = startVerify(backup);
   return error ? c.json({ error }, 409) : c.json({ ok: true });
 });
 

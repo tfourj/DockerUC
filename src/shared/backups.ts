@@ -10,6 +10,8 @@ export const BACKUP_MODE_LABELS: Record<BackupMode, string> = {
 
 export type BackupStatus = "running" | "done" | "failed" | "restoring";
 
+export type VerifyResult = "ok" | "damaged" | "unknown";
+
 /** A volume, or a folder of the machine that is mounted into a container. */
 export type BackupSource = { kind: "volume" | "folder"; name: string };
 

@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
-import type { BackupImage, BackupMode, BackupSource, BackupStatus } from "../../shared/backups";
+import type { BackupImage, BackupMode, BackupSource, BackupStatus, VerifyResult } from "../../shared/backups";
 import type { TagPolicy } from "../../shared/images";
 
 const now = sql`(unixepoch() * 1000)`;
@@ -288,6 +288,12 @@ export const backups = sqliteTable(
     finishedAt: ts(),
     restoredAt: ts(),
     restoreError: text(),
+    /** Last time it was read completely. Unknown when the storage did not answer. */
+    verifiedAt: ts(),
+    verifyResult: text().$type<VerifyResult>(),
+    verifyError: text(),
+    /** Size of the data in it, known once it was verified. */
+    unpackedSize: integer(),
   },
   (t) => [index("backups_server_idx").on(t.serverId, t.project)],
 );

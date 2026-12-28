@@ -45,12 +45,12 @@ export function activeBackup(serverId: string): BackupRow | undefined {
 export const scopeLabel = ({ project, service }: { project: string; service: string }) => project || service;
 
 /** Derived from the secret, so the key is never stored next to the backup or in the database. */
-function backupKey(id: string): string {
-  return Buffer.from(hkdfSync("sha256", env.encryptionSecret, id, "dockeruc-backup-v1", 32)).toString("base64url");
+export function backupKey(id: string): Buffer {
+  return Buffer.from(hkdfSync("sha256", env.encryptionSecret, id, "dockeruc-backup-v1", 32));
 }
 
 const slug = (text: string) => text.replace(/[^a-zA-Z0-9._-]+/g, "-").slice(0, 60) || "backup";
-const objectPath = (backup: BackupRow, index: number) => `${backup.path}/${String(index).padStart(6, "0")}`;
+export const objectPath = (backup: BackupRow, index: number) => `${backup.path}/${String(index).padStart(6, "0")}`;
 
 /** Why a backup or restore cannot start on a server, or null. */
 function blocked(serverId: string, agent: AgentRow | undefined): string | null {
@@ -141,7 +141,7 @@ agentHub.onCall("backup-links", (agent, params) => {
   // Every object that may exist is counted, so that a failed backup can be removed completely.
   const chunks = Math.max(backup.chunks, end);
   db.update(backups).set({ chunks, activeAt: new Date() }).where(eq(backups.id, backup.id)).run();
-  return { key: backupKey(backup.id), links };
+  return { key: backupKey(backup.id).toString("base64url"), links };
 });
 
 async function deleteObjects(backup: BackupRow, from: number, to: number) {
@@ -171,10 +171,18 @@ async function purge(backup: BackupRow) {
   }
 }
 
+const deleting = new Set<string>();
+export const isBeingDeleted = (id: string) => deleting.has(id);
+
 /** Deletes a backup from the storage and the list. Throws when the storage refuses. */
 export async function deleteBackup(backup: BackupRow) {
-  await deleteObjects(backup, 0, backup.chunks);
-  db.delete(backups).where(eq(backups.id, backup.id)).run();
+  deleting.add(backup.id);
+  try {
+    await deleteObjects(backup, 0, backup.chunks);
+    db.delete(backups).where(eq(backups.id, backup.id)).run();
+  } finally {
+    deleting.delete(backup.id);
+  }
 }
 
 /** Backups made before updates are limited per project. Those made by hand stay until they are deleted. */
@@ -193,7 +201,7 @@ async function removeSurplus({ serverId, project, service }: BackupRow) {
   }
 }
 
-function notifyFailure({ serverId, serverName, project, service }: BackupRow, what: string, error: string) {
+export function notifyFailure({ serverId, serverName, project, service }: BackupRow, what: string, error: string) {
   const label = serverId ? scopeName({ serverId, project, service }) : scopeLabel({ project, service });
   emitEvent({
     type: "backup_failed",

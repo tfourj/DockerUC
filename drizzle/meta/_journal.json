@@ -64,6 +64,13 @@
       "when": 1798495274027,
       "tag": "0008_resource_names",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1798495468007,
+      "tag": "0009_verify_backups",
+      "breakpoints": true
     }
   ]
 }

@@ -76,6 +76,8 @@ updates already notified. Kept when the service is gone for a while, so each upd
 | `images`                   | Builds the services ran, for a restore                       |
 | `update`                   | Update that waited for it, null when made by hand            |
 | `restored_at`, `restore_error` | Last restore                                             |
+| `verified_at`, `verify_result`, `verify_error` | Last check: `ok`, `damaged` or `unknown`   |
+| `unpacked_size`            | Size of the data in it, known once verified                  |
 
 ## Events and delivery
 
