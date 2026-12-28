@@ -53,6 +53,33 @@ func TestReportsOnlyChanges(t *testing.T) {
 	report(false, 4, "after the report interval")
 }
 
+func TestShortDockerOutageIsNotReported(t *testing.T) {
+	inv := docker.Inventory{DockerVersion: "29"}
+	now := time.Unix(1000, 0)
+	sent := 0
+	r := &reporter{
+		read: func(context.Context) docker.Inventory { return inv },
+		now:  func() time.Time { return now },
+		send: func(any) error { sent++; return nil },
+	}
+	poll := func(want int, why string) {
+		t.Helper()
+		if _, err := r.report(t.Context(), false); err != nil || sent != want {
+			t.Fatalf("%s: sent %d, want %d (%v)", why, sent, want, err)
+		}
+	}
+	poll(1, "first read")
+	inv.Error = "is Docker running?"
+	poll(1, "restarting")
+	inv.Error = ""
+	now = now.Add(pollInterval)
+	poll(1, "back")
+	inv.Error = "is Docker running?"
+	poll(1, "failing again")
+	now = now.Add(errorGrace)
+	poll(2, "still failing")
+}
+
 func TestRefreshStatesDockerErrors(t *testing.T) {
 	r := &reporter{
 		read: func(context.Context) docker.Inventory { return docker.Inventory{Error: "is Docker running?"} },

@@ -25,6 +25,8 @@ const (
 	pollInterval = 30 * time.Second
 	// Without changes, a report is still sent this often.
 	reportInterval = 15 * time.Minute
+	// Docker restarts, for example for an upgrade, are not worth an alert.
+	errorGrace = 2 * time.Minute
 )
 
 func component(client *docker.Client) core.Component {
@@ -83,6 +85,9 @@ type reporter struct {
 	last      []byte
 	sentAt    time.Time
 	lastError string
+	// worked is set once Docker was read, so a wrong setup is still reported at once.
+	worked       bool
+	failingSince time.Time
 }
 
 // report reads Docker and sends the result if it is new, or in any case with force.
@@ -102,6 +107,14 @@ func (r *reporter) report(ctx context.Context, force bool) (docker.Inventory, er
 			log.Print("Docker can be read again")
 		}
 		r.lastError = inv.Error
+	}
+	if inv.Error == "" {
+		r.worked, r.failingSince = true, time.Time{}
+	} else if r.failingSince.IsZero() {
+		r.failingSince = r.now()
+	}
+	if !force && inv.Error != "" && r.worked && r.now().Sub(r.failingSince) < errorGrace {
+		return inv, nil
 	}
 	data, err := json.Marshal(inv)
 	if err != nil {
