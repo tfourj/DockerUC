@@ -1,0 +1,68 @@
+# Database Schema
+
+SQLite via Drizzle ORM. The schema lives in `src/server/db/schema.ts`, migrations are generated into `drizzle/`
+and applied automatically on startup. Timestamps are stored as Unix milliseconds.
+
+Values marked *encrypted* are AES-256-GCM ciphertext (key derived from `ENCRYPTION_SECRET`).
+
+## Auth (Better Auth)
+
+| Table          | Purpose                                                                      |
+| -------------- | ---------------------------------------------------------------------------- |
+| `user`         | The one account. A trigger refuses a second row                              |
+| `session`      | Login sessions, with `last_active_at` and `last_ip`                          |
+| `account`      | Password hash                                                                |
+| `verification` | Short-lived verification tokens, 2FA challenges and trusted devices          |
+| `two_factor`   | TOTP secret and backup codes, encrypted with `BETTER_AUTH_SECRET`            |
+
+## Settings
+
+**`settings`** key/value pairs: `app` holds the settings JSON, `server_signing_key` the *encrypted* Ed25519 key that
+agents know the server by.
+
+## Servers and agents
+
+**`servers`** name, description, whether the agent is online, the Docker version and `docker_error` when the agent
+cannot read Docker.
+
+**`agents`** one per server: `public_key` (Ed25519, signs the handshake), `mode` (`binary` or `docker`), version, os,
+arch, hostname, update state and `auto_update`.
+
+**`enrollment_tokens`** one-time install tokens, stored as SHA-256 only, 15 minutes valid.
+
+**`commands`** commands sent to agents, with status, expiry and error.
+
+## Images
+
+**`containers`** one row per server, Compose project and service
+
+| Column                      | Notes                                                       |
+| --------------------------- | ----------------------------------------------------------- |
+| `project`, `service`        | Project is empty without Compose                            |
+| `replicas`, `state`         |                                                             |
+| `image`                     | As written in the Compose file                              |
+| `image_key`                 | Row in `images`, null when there is no tag to follow        |
+| `image_id`, `digests`, `version`, `source_url` | What is installed                        |
+| `notified_target`           | Update already notified, so each is sent once               |
+
+**`images`** what the registry offers for each `registry/repository:tag`, shared by all servers
+
+| Column                            | Notes                                                 |
+| --------------------------------- | ----------------------------------------------------- |
+| `digest`, `version`, `created_at` | What the tag points at now                            |
+| `newest_tag`                      | Newer version tag allowed by the policy               |
+| `checked_at`, `error`, `failures` | Last check                                            |
+| `policy`                          | Overrides the default from the settings               |
+| `ignored`, `skipped_target`       |                                                       |
+
+**`registries`** sign-ins for private registries, with *encrypted* `password_enc`.
+
+## Events and delivery
+
+**`events`** type, severity, server id, title, message and template data.
+
+**`channels`** type, *encrypted* `config_enc`, enabled, subscribed events, optional server filter and template
+overrides.
+
+**`deliveries`** one row per event and channel, with status, attempts and the next retry.
+**`delivery_attempts`** every send attempt.

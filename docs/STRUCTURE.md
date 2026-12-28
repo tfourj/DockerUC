@@ -1,0 +1,44 @@
+# Project structure
+
+```
+DockerUC/
+├── Dockerfile, docker/              Single-container image, entrypoint that drops root
+├── docker-compose.yml               Compose file for the published image (-local builds from source)
+├── drizzle/                         SQL migrations, applied on startup
+├── drizzle.config.ts                drizzle-kit config (bun run db:generate)
+├── vite.config.ts, components.json  Web UI build, shadcn/ui config
+├── src/
+│   ├── shared/                      Code used by both server and UI
+│   │   ├── images.ts                Image names, version tags, tag policies, update status
+│   │   ├── events.ts                Event types, labels, severities, template variables
+│   │   ├── channels.ts              Notification channel types and their config fields
+│   │   ├── templates.ts             Template rendering and example events
+│   │   ├── template-presets.ts      Ready-made template sets
+│   │   └── log-buffer.ts, time.ts, version.ts, sort.ts
+│   ├── server/
+│   │   ├── index.ts                 Entry point: Hono app, WebSocket, background jobs
+│   │   ├── env.ts, logger.ts        Env vars, generated secrets, JSON logging, log buffer
+│   │   ├── settings.ts, secrets.ts  App settings, encryption box and server signing key
+│   │   ├── events.ts, cli.ts        Event log, recovery commands
+│   │   ├── maintenance.ts           Removes old events, tokens and unused images
+│   │   ├── http/                    Security headers and the same-origin check
+│   │   ├── db/                      Drizzle schema and SQLite client
+│   │   ├── auth/                    Better Auth and two-factor setup, login events, sessions
+│   │   ├── crypto/                  AES-GCM secret box, Ed25519 signing, encrypted agent session
+│   │   ├── agents/                  Agent protocol, enrollment, WebSocket hub, release checks
+│   │   ├── registry/                Registry API client and sign-in
+│   │   ├── images/                  Reported images, scheduled checks, update alerts
+│   │   ├── notify/                  Channel config, providers, templates, delivery retries
+│   │   └── routes/                  REST API for the UI and public agent endpoints
+│   └── web/                         React UI
+│       ├── components/              Layout, shared components, shadcn/ui primitives
+│       ├── lib/                     API client, auth client, types, formatting, theme
+│       └── pages/                   Dashboard, Servers, Images, Events, Channels, Logs, Settings, auth
+├── agent/                           Go agent with its image and its install and uninstall scripts
+│   ├── internal/core/               Pairing, encrypted connection, commands, updates, service file
+│   ├── internal/docker/             Read-only Docker API client and image inventory
+│   └── cmd/dockeruc-agent/          Agent command and its handlers
+├── tests/                           bun test suites
+├── docs/                            Configuration, build guide, versioning, database and logo
+└── .github/workflows/               build (checks, Docker image, server release), agent release
+```

@@ -1,0 +1,156 @@
+# Configuration
+
+## Setup
+
+1. Open `BASE_URL` and create your account. It is the only account; registration closes afterwards.
+2. In **Servers**, add each machine that runs Docker and install the agent on it (see [Agents](#agents)).
+3. In **Images**, check what is outdated.
+4. In **Channels**, add a channel and press **Test**.
+
+## Environment variables
+
+| Variable             | Default                 | Description                                                      |
+| -------------------- | ----------------------- | ---------------------------------------------------------------- |
+| `PORT`               | `4322`                  | Port the app listens on                                          |
+| `BASE_URL`           | `http://localhost:PORT` | Public URL, used for login cookies and agent install commands    |
+| `BETTER_AUTH_SECRET` | generated               | Session signing secret, at least 32 characters                   |
+| `ENCRYPTION_SECRET`  | generated               | Key for encrypting registry passwords and channel credentials    |
+| `TRUST_PROXY`        | `true`                  | Set to `false` without a reverse proxy, or IPs can be faked      |
+| `TZ`                 | `UTC`                   | Default timezone for `{time}` in notifications                   |
+| `LOG_LEVEL`          | `info`                  | `debug`, `info`, `warn` or `error`                               |
+| `LOG_BUFFER_SIZE`    | `1000`                  | Recent log lines kept in memory for the **Logs** page            |
+
+Missing secrets are generated into `/data/secrets.json`. All data lives in the `/data` volume; back it up as a whole.
+Without the encryption secret, stored credentials cannot be decrypted and agents must be paired again.
+
+## Agents
+
+The agent runs on Linux (amd64, arm64 or armv7). It connects out to `BASE_URL`, so the server needs no open port.
+**Install agent** shows both ways to run it, with a token that works once and expires after 15 minutes.
+
+### Docker Compose
+
+Save the shown file as `compose.yaml` and run `docker compose up -d`. The token can stay in the file, it is not used
+again once paired. Update the agent like any other container:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+### Binary
+
+Run the shown command as root on a machine with systemd:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tfourj/DockerUC/main/agent/install.sh | sh -s -- --server https://dockeruc.example.com --token <token>
+```
+
+Without a root shell use `| sudo sh -s -- ...`. New agents update automatically when a release comes out (turn off
+**Automatic agent updates** in the server menu to opt out).
+
+```bash
+dockeruc-agent status              # pairing and version
+journalctl -u dockeruc-agent -f    # logs
+curl -fsSL https://raw.githubusercontent.com/tfourj/DockerUC/main/agent/uninstall.sh | sh    # remove
+```
+
+If you unpair an offline agent, run `dockeruc-agent reset --confirm` on the server before pairing it again.
+
+### What the agent can access
+
+The agent only sends read requests to Docker, and DockerUC has no command that changes a container. It reports
+container, project and image names, digests, image labels and version variables, never other environment variables.
+
+Access to `docker.sock` still means full control of Docker, and mounting it with `:ro` does not limit that. To
+restrict it, put a socket proxy that allows `containers`, `images`, `info` and `version` in front and point the agent
+at it:
+
+```yaml
+environment:
+  DOCKER_HOST: tcp://socket-proxy:2375
+```
+
+### Encryption
+
+The token contains the public key of your DockerUC server. The agent connects only to a server that proves it holds
+that key, both sides sign the handshake, and everything after it is encrypted with AES-256-GCM. This does not depend
+on HTTPS, so agents can use a plain HTTP address on your network. The browser login does depend on it: use HTTPS when
+DockerUC is reachable from outside.
+
+## Images
+
+DockerUC asks the registries itself, every 6 hours by default, so the servers need no registry access for checks.
+Images used by several servers are checked once.
+
+| Status       | Meaning                                                              |
+| ------------ | -------------------------------------------------------------------- |
+| Update       | A newer version tag exists, or the tag points at a newer build       |
+| Up to date   | The newest build of the newest allowed version                       |
+| Skipped      | Only the skipped version is newer                                    |
+| Ignored      | Updates are ignored                                                  |
+| Pinned       | Set by digest only, there is no tag to follow                        |
+| Local build  | Built on the server, not pulled from a registry                      |
+| Check failed | The registry could not be read, hover the status to see why          |
+
+Newer versions are searched among tags of the same form, so `16.4-alpine` is compared with `17.0-alpine` and not with
+`17.0`. **Settings → General → Update to** limits them to the same major or minor version, or to rebuilds of the same
+tag. The image menu changes it for one image. Tags without a version, like `latest`, are followed by digest; their
+version is read from the image when it states one.
+
+Changes made in the image menu apply on every server that uses the image.
+
+## Private registries
+
+Add the host with a username and access token in **Settings → Registries**. Use `docker.io` for Docker Hub, where a
+sign-in also raises the rate limit. Read access is enough.
+
+## Notifications
+
+Templates are set in **Settings → Templates** and can be overridden per channel. Variables:
+
+`{event}` `{title}` `{message}` `{server}` `{project}` `{service}` `{image}` `{current}` `{latest}` `{updates}`
+`{count}` `{version}` `{error}` `{time}`
+
+The preset menu fills every template at once: Default, Minimalistic, Detailed, Simplified, and an icon version of
+each.
+
+**Preview** shows a template filled in with an example event. A line whose variables are all empty for an event is
+left out. Channels can be limited to some servers.
+
+Each update is sent once. Updates found together on a server share one message; turn off **One notification per
+server** in **Settings → General** to get one for each image.
+
+Failed deliveries are retried up to 6 times. Each attempt is shown in **Events**, where you can also retry by hand.
+
+## Account security
+
+**Settings → Security** has three options:
+
+- **Two-factor authentication:** scan the QR code with an authenticator app and enter a code to turn it on. Save the
+  10 backup codes it shows; each works once. Sign-ins then ask for a code, and **Trust this device** skips it for 30
+  days.
+- **Login notifications:** pick the channels that get a message for every sign-in, with the method, device and IP
+  address.
+- **Devices:** lists every signed-in device. Tick devices and use **Sign out selected**, or **Sign out all**.
+
+## Reverse proxy, Coolify and Cloudflare
+
+- Set `BASE_URL` to the public HTTPS URL. API requests from any other origin are refused.
+- The proxy must pass WebSockets for `/api/agents/ws`.
+- Client IPs are only taken from a proxy on a private network, and `CF-Connecting-IP` only when that proxy was reached
+  from Cloudflare.
+- **Coolify:** deploy `docker-compose.yml`, set the domain and env vars, and keep `/data` on a persistent volume.
+- **Cloudflare:** agents can be blocked as bots. Disable **Bot Fight Mode**, or add a WAF custom rule that skips
+  security features for `starts_with(http.request.uri.path, "/api/agents/")`.
+
+## Reset password
+
+```bash
+docker exec -it dockeruc bun src/server/cli.ts reset-password 'new-password'
+```
+
+If you lose your authenticator app and backup codes, turn off two-factor authentication:
+
+```bash
+docker exec -it dockeruc bun src/server/cli.ts disable-2fa
+```

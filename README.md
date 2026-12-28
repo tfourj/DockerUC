@@ -1,2 +1,84 @@
-# DockerUC
-Docker image update checker
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-white.svg">
+    <img src="docs/assets/logo-black.svg" alt="DockerUC logo" width="96">
+  </picture>
+</p>
+
+<h1 align="center">DockerUC</h1>
+
+<p align="center">
+  Self-hosted Docker image update checker.<br>
+  Shows the images on all your servers with their current and latest versions, and tells you when one is outdated.
+</p>
+
+> [!NOTE]
+> This app was developed using AI tools.
+
+## Features
+
+- All servers, Compose projects and services in one place
+- Current and latest version of each image, marked as major, minor, patch or a new build of the same tag
+- Lightweight Linux agent, run with Docker Compose or as a systemd service, no open ports or certificates
+- Agent connection encrypted end to end, also over plain HTTP
+- Agents only read from Docker and never change a container
+- Docker Hub, GHCR, Quay, LSCR and any other registry, with sign-ins for private images
+- Skip a version, ignore an image or choose which updates to follow for each one
+- Alerts for new updates, installed updates, failed checks and unreachable servers
+- Automatic updates for agents installed as a service
+- Custom message templates
+- Two-factor authentication and optional notifications for new sign-ins
+- Dashboard with available updates, update history and event log
+- Dark and light mode
+
+## Tech Stack
+
+Bun, Hono, SQLite (Drizzle), Better Auth, React, Tailwind CSS, Go (agent)
+
+## Install with Docker Compose
+
+1. Download [docker-compose.yml](docker-compose.yml).
+2. Create a `.env` file next to it:
+
+   ```bash
+   # Public HTTPS URL, used for login and agent install commands
+   BASE_URL=https://dockeruc.example.com
+
+   # Generate each with: openssl rand -base64 32
+   # Optional, generated into /data/secrets.json if empty. Never change ENCRYPTION_SECRET later.
+   BETTER_AUTH_SECRET=
+   ENCRYPTION_SECRET=
+
+   # Optional
+   PORT=4322
+   # Set to false when DockerUC is reachable without a reverse proxy
+   TRUST_PROXY=true
+   # Default timezone, can be changed in Settings → General
+   TZ=Europe/Berlin
+   ```
+
+3. Start it:
+
+   ```bash
+   docker compose up -d
+   ```
+
+4. Open `BASE_URL` and create your account.
+5. Add your machines in **Servers** and install the agent on each one.
+
+See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for all options and [docs/BUILD.md](docs/BUILD.md) to build from source.
+
+## Notification providers
+
+- Discord
+- Telegram
+- ntfy
+- Gotify
+- Slack
+- Pushover
+- Email (SMTP)
+- Webhook (JSON)
+
+## License
+
+[GPL-3.0](LICENSE)
