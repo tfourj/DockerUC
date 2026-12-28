@@ -14,14 +14,14 @@
 | `PORT`               | `4322`                  | Port the app listens on                                          |
 | `BASE_URL`           | `http://localhost:PORT` | Public URL, used for login cookies and agent install commands    |
 | `BETTER_AUTH_SECRET` | generated               | Session signing secret, at least 32 characters                   |
-| `ENCRYPTION_SECRET`  | generated               | Key for encrypting registry passwords and channel credentials    |
+| `ENCRYPTION_SECRET`  | generated               | Key for encrypting stored credentials and backups                |
 | `TRUST_PROXY`        | `true`                  | Set to `false` without a reverse proxy, or IPs can be faked      |
 | `TZ`                 | `UTC`                   | Default timezone for `{time}` in notifications                   |
 | `LOG_LEVEL`          | `info`                  | `debug`, `info`, `warn` or `error`                               |
 | `LOG_BUFFER_SIZE`    | `1000`                  | Recent log lines kept in memory for the **Logs** page            |
 
 Missing secrets are generated into `/data/secrets.json`. All data lives in the `/data` volume; back it up as a whole.
-Without the encryption secret, stored credentials cannot be decrypted and agents must be paired again.
+Without the encryption secret, stored credentials and backups cannot be decrypted and agents must be paired again.
 
 ## Agents
 
@@ -48,6 +48,7 @@ Without a root shell use `| sudo sh -s -- ...`. New agents update automatically 
 ```bash
 dockeruc-agent status              # pairing and version
 dockeruc-agent allow-updates on    # let DockerUC update containers, then restart the service
+dockeruc-agent allow-backups on    # let DockerUC back up and restore their data, likewise
 journalctl -u dockeruc-agent -f    # logs
 curl -fsSL https://raw.githubusercontent.com/tfourj/DockerUC/main/agent/uninstall.sh | sh    # remove
 ```
@@ -56,14 +57,15 @@ If you unpair an offline agent, run `dockeruc-agent reset --confirm` on the serv
 
 ### What the agent can access
 
-The agent only sends read requests to Docker unless you allow [container updates](#update-containers) on its machine.
-Even then it only installs another build of an image a container already uses; it cannot start other images or run
-commands. It reports container, project and image names, digests, image labels and version variables, never other
-environment variables.
+The agent only sends read requests to Docker unless you allow [container updates](#update-containers) or
+[backups](#backups) on its machine. Updates let it install another build of an image a container already uses, and
+start, stop and restart containers. Backups let it copy and replace the data of containers. It cannot start other
+images or run commands. It reports container, project and image names, digests, image labels and version variables,
+never other environment variables.
 
 Access to `docker.sock` still means full control of Docker, and mounting it with `:ro` does not limit that. To
 restrict it, put a socket proxy that allows `containers`, `images`, `info` and `version` in front and point the agent
-at it. Container updates also need `networks` and `POST` requests.
+at it. Container updates also need `networks` and `POST` requests, backups `volumes` too.
 
 ```yaml
 environment:
@@ -126,7 +128,7 @@ leave out ignored, skipped and stopped services.
 The agent pulls the exact build DockerUC checked and replaces the container with the same settings, networks and
 volumes. If the new container stops within 10 seconds or its health check fails, the old one is started again, you get
 a **Container update failed** notification, and that build is not tried again automatically. Data the new version
-already changed in a volume is not restored, so keep backups.
+already changed in a volume is not restored, so turn on [backups](#backups).
 
 Images are pulled without the sign-ins from **Settings → Registries**, so private images cannot be updated this way.
 Containers started with `--rm`, Swarm services and containers whose network another container shares are refused. Old
@@ -136,12 +138,46 @@ images stay on disk until you run `docker image prune`.
 **Images** as `dockeruc` and `dockeruc-agent`. DockerUC is unavailable for a few seconds meanwhile. A new agent that
 does not connect within 2 minutes is replaced by the old one.
 
+### Start, stop and restart
+
+Where container updates are allowed, the image menu also has **Start**, **Stop** and **Restart**. They apply to all
+containers of the service. This needs an agent newer than 0.2.0.
+
 ### Exclude images
 
 **Edit** in the server menu lists containers and images DockerUC leaves out on that server, one pattern per line. `*`
 matches any text, so `coolify-*` covers `coolify-db` and `ghcr.io/owner/*` every image of an owner. An image without a
 tag covers all its tags. **Exclude** in an image menu adds a pattern for you, and **Exclude Coolify** adds the containers
 Coolify runs and updates itself. Apps deployed with Coolify stay listed.
+
+## Backups
+
+DockerUC can save a Compose project to an S3 storage before it updates one of its services, and restore it later.
+
+1. Add the storage in **Settings → Backups**. Your servers upload directly, so they must reach the endpoint too.
+2. Allow it on each machine: set `DOCKERUC_ALLOW_BACKUPS: "true"` in the agent's environment, or run
+   `dockeruc-agent allow-backups on` and restart the service. **Allow backups** in the install dialog does it for new
+   agents. This needs an agent newer than 0.2.0.
+3. Turn on **Back up before updates** under **Edit** in the server menu. **Back up first** in the image menu overrides
+   it for one service.
+
+If the backup fails, nothing is updated. **Back up now** in **Backups** makes one by hand.
+
+By default containers keep running during a backup. Files are then copied while they change, and a database may not
+start from such a copy. Use **Stop containers during the backup** for databases; they start again as soon as the
+upload is done, before the update.
+
+A backup holds the Docker volumes of all containers in the project, and the versions they ran. Folders such as
+`./data` are only included with **Include mounted folders**. Read-only mounts, network volumes and system paths are
+left out, and so is the compose file. **Partly saved** means something was left out, hover it to see what.
+
+**Restore** downloads and checks the backup next to the current data first, which needs as much free space again. Only
+then the containers stop, the data is replaced and the earlier versions start. The newer version is not installed again
+automatically. The project must still exist on the server with the same tags in its compose file.
+
+Backups are encrypted with a key made from `ENCRYPTION_SECRET` before they leave the server, so keep that secret
+somewhere else too. Agents only get temporary links, never the storage credentials. DockerUC does not back up itself;
+save its `/data` volume another way. Older backups made before updates are deleted, those made by hand stay.
 
 ## Private registries
 
