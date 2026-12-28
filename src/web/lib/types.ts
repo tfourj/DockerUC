@@ -32,6 +32,8 @@ export type ServerItem = {
   /** Why the agent cannot read Docker, null when it can. */
   dockerError: string | null;
   reportedAt: string | null;
+  excludedImages: string[];
+  excludedContainers: string[];
   createdAt: string;
   agent: Agent | null;
   counts: { projects: number; services: number; updates: number; errors: number };

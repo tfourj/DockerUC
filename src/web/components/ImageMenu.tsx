@@ -1,4 +1,5 @@
-import { BellOff, Clock, Code, ExternalLink, MoreHorizontal, RefreshCw, SkipForward, Tag } from "lucide-react";
+import { BellOff, Clock, Code, ExternalLink, EyeOff, MoreHorizontal, RefreshCw, SkipForward, Tag } from "lucide-react";
+import { imagePattern } from "@shared/exclude";
 import { TAG_POLICIES, TAG_POLICY_LABELS, parseTag, type TagPolicy } from "@shared/images";
 import { Button } from "@/components/ui/button";
 import {
@@ -75,14 +76,17 @@ function LinkItem({ href, icon: Icon, label }: { href: string; icon: typeof Tag;
   );
 }
 
-/** Actions for an image. They apply on every server that uses it. */
+/** Actions for an image. They apply on every server that uses it, except for excluding it. */
 export function ImageMenu({ image }: { image: ImageItem }) {
   const key = image.imageKey;
   const invalidate = [["images"], ["servers"], ["overview"]];
   const check = useAction(() => api.post("/images/check", { key }), { invalidate });
   const change = useAction((set: ImageSettings) => api.patch("/images/settings", { key, ...set }), { invalidate });
   const hasLinks = image.registryUrl || image.sourceUrl;
-  if (!key && !hasLinks) return null;
+  const exclude = useAction(
+    (what: { images?: string[]; containers?: string[] }) => api.post(`/servers/${image.serverId}/exclude`, what),
+    { invalidate, success: `Excluded, change it under Edit in the menu of ${image.serverName}` },
+  );
 
   return (
     <DropdownMenu>
@@ -139,7 +143,27 @@ export function ImageMenu({ image }: { image: ImageItem }) {
             </DropdownMenuCheckboxItem>
           </>
         )}
-        {key && hasLinks && <DropdownMenuSeparator />}
+        {key && <DropdownMenuSeparator />}
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            <EyeOff />
+            Exclude on {image.serverName}
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            <DropdownMenuItem onClick={() => exclude.mutate({ containers: [image.container] })}>
+              This container
+            </DropdownMenuItem>
+            {image.project && (
+              <DropdownMenuItem onClick={() => exclude.mutate({ containers: [image.project] })}>
+                Project {image.project}
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onClick={() => exclude.mutate({ images: [imagePattern(image.image)] })}>
+              Image {imagePattern(image.image)}
+            </DropdownMenuItem>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        {hasLinks && <DropdownMenuSeparator />}
         {image.registryUrl && <LinkItem href={image.registryUrl} icon={ExternalLink} label="Open registry" />}
         {image.sourceUrl && <LinkItem href={image.sourceUrl} icon={Code} label="Open source" />}
       </DropdownMenuContent>
