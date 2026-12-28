@@ -78,6 +78,11 @@ const SAMPLES: Record<EventType, Sample> = {
     message: "web/nginx on nas went from 1.27.3 to 1.29.0",
     vars: { project: "web", service: "nginx", image: "nginx:1.29.0", current: "1.27.3", latest: "1.29.0" },
   },
+  container_update_failed: {
+    title: "Could not update nginx on nas",
+    message: "web/nginx on nas was not updated: its health check failed",
+    vars: { project: "web", service: "nginx", image: "nginx:latest", error: "its health check failed" },
+  },
   image_check_failed: {
     title: "Could not check ghcr.io/example/app:latest",
     message: "Could not check ghcr.io/example/app:latest: access denied",

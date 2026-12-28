@@ -64,6 +64,11 @@ export function imageKey(ref: ImageRef): string | null {
   return ref.tag ? `${ref.registry}/${ref.repository}:${ref.tag}` : null;
 }
 
+/** How a service is named in lists and messages. */
+export function serviceLabel(service: { project: string; service: string }): string {
+  return service.project ? `${service.project}/${service.service}` : service.service;
+}
+
 /** Name without the Docker Hub prefixes, for example "nginx" or "ghcr.io/owner/app". */
 export function shortName(ref: Pick<ImageRef, "registry" | "repository">): string {
   if (ref.registry !== "docker.io") return `${ref.registry}/${ref.repository}`;
@@ -386,6 +391,17 @@ export function evaluateImage(
   if (remote.failing) return result("error");
   if (!remote.digest) return result("unknown");
   return result("current", { latest: remote.version ?? current });
+}
+
+/**
+ * The newer build of the tag a container already uses, which can be installed without changing a compose file.
+ * Not ready means it is not old enough yet. Null when there is none, or the user does not want it.
+ */
+export function newerBuild(installed: InstalledImage, remote: RemoteImage | null, now = Date.now()) {
+  if (!remote || installed.image.includes("@")) return null;
+  const { status, target, latest } = evaluateImage(installed, { ...remote, newestTag: null }, now);
+  if (!target || (status !== "update" && status !== "waiting")) return null;
+  return { digest: target, latest, ready: status === "update" };
 }
 
 /** How an update reads in lists and messages: "1.27 → 1.29", or a new build when the version is the same. */

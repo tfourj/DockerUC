@@ -1,19 +1,18 @@
-import { eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "../db/client";
-import { containers, images, servers } from "../db/schema";
+import { containers } from "../db/schema";
 import { emitEvent } from "../events";
 import { getSettings } from "../settings";
-import { describeUpdate, type Evaluation } from "../../shared/images";
+import { describeUpdate, serviceLabel, type Evaluation } from "../../shared/images";
 import { compareNames } from "../../shared/sort";
-import { evaluateRow, type ContainerRow } from "./view";
+import { evaluateRow, serviceRows, updatePlan, type ContainerRow } from "./view";
 
 type Update = { container: ContainerRow; serverName: string; result: Evaluation };
 
-const label = (c: ContainerRow) => (c.project ? `${c.project}/${c.service}` : c.service);
 const unique = (values: string[]) => [...new Set(values.filter(Boolean))].join(", ");
 
 function line({ container, result }: Update): string {
-  return `${label(container)}: ${describeUpdate(result)}`;
+  return `${serviceLabel(container)}: ${describeUpdate(result)}`;
 }
 
 function emitUpdates(updates: Update[]) {
@@ -45,16 +44,21 @@ function emitUpdates(updates: Update[]) {
 /** Sends updates of these images that were not sent before, one notification per server or per image. */
 export function notifyUpdates(keys: string[]) {
   if (!keys.length) return;
-  const updates = db
-    .select({ container: containers, serverName: servers.name, image: images })
-    .from(containers)
-    .innerJoin(servers, eq(servers.id, containers.serverId))
-    .innerJoin(images, eq(images.key, containers.imageKey))
-    .where(inArray(containers.imageKey, keys))
-    .all()
-    .map(({ container, serverName, image }) => ({ container, serverName, result: evaluateRow(container, image) }))
-    .filter(({ container, result }) => result.status === "update" && result.target !== container.notifiedTarget)
-    .sort((a, b) => compareNames(a.serverName, b.serverName) || compareNames(label(a.container), label(b.container)));
+  const updates = serviceRows()
+    .filter((row) => row.container.imageKey !== null && keys.includes(row.container.imageKey))
+    .map((row) => {
+      const result = evaluateRow(row.container, row.image);
+      const { auto, build } = updatePlan(row);
+      const installs = auto && build?.digest === result.target;
+      return { container: row.container, serverName: row.server.name, result, installs };
+    })
+    // An automatic update is reported when it is done or failed.
+    .filter(({ result, installs }) => result.status === "update" && !installs)
+    .filter(({ container, result }) => result.target !== container.notifiedTarget)
+    .sort(
+      ({ container: a, serverName: x }, { container: b, serverName: y }) =>
+        compareNames(x, y) || compareNames(serviceLabel(a), serviceLabel(b)),
+    );
 
   for (const { container, result } of updates) {
     db.update(containers).set({ notifiedTarget: result.target }).where(eq(containers.id, container.id)).run();

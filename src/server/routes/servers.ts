@@ -52,7 +52,9 @@ export function listServers() {
     .map((server) => serializeServer(server, images.filter((i) => i.serverId === server.id)));
 }
 
-function composeFile(token: string) {
+function composeFile(token: string, allowUpdates: boolean) {
+  const allow = allowUpdates ? '\n      DOCKERUC_ALLOW_UPDATES: "true"' : "";
+  const socket = `/var/run/docker.sock:/var/run/docker.sock${allowUpdates ? "" : ":ro"}`;
   return `services:
   dockeruc-agent:
     image: ${AGENT_IMAGE}
@@ -60,9 +62,9 @@ function composeFile(token: string) {
     restart: unless-stopped
     environment:
       DOCKERUC_SERVER: ${env.baseUrl}
-      DOCKERUC_TOKEN: ${token}
+      DOCKERUC_TOKEN: ${token}${allow}
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ${socket}
       - dockeruc-agent:/data
 
 volumes:
@@ -72,10 +74,13 @@ volumes:
 
 function enrollment(serverId: string) {
   const { token, expiresAt } = createEnrollmentToken(serverId);
+  const command = `curl -fsSL ${SCRIPT_BASE}/install.sh | sh -s -- --server ${env.baseUrl} --token ${token}`;
   return {
     expiresAt,
-    command: `curl -fsSL ${SCRIPT_BASE}/install.sh | sh -s -- --server ${env.baseUrl} --token ${token}`,
-    compose: composeFile(token),
+    command,
+    compose: composeFile(token, false),
+    /** The same with container updates allowed. */
+    withUpdates: { command: `${command} --allow-updates`, compose: composeFile(token, true) },
     uninstallCommand: `curl -fsSL ${SCRIPT_BASE}/uninstall.sh | sh`,
   };
 }
@@ -85,6 +90,7 @@ const serverInput = z.object({
   description: z.string().trim().max(300).nullable().default(null),
   excludedImages: patternsSchema.optional(),
   excludedContainers: patternsSchema.optional(),
+  autoUpdate: z.boolean().optional(),
 });
 
 const unique = (patterns: string[]) => [...new Set(patterns)];
@@ -121,10 +127,10 @@ serverRoutes.patch("/:id", async (c) => {
   if (!server) return c.json({ error: "not found" }, 404);
   const body = await parseBody(c, serverInput);
   if (body instanceof Response) return body;
-  const { name, description, excludedImages, excludedContainers } = body;
+  const { name, description, autoUpdate, excludedImages, excludedContainers } = body;
   let updated = db
     .update(servers)
-    .set({ name, description, updatedAt: new Date() })
+    .set({ name, description, autoUpdate, updatedAt: new Date() })
     .where(eq(servers.id, server.id))
     .returning()
     .get();

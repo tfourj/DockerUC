@@ -16,14 +16,18 @@ import { inventorySchema } from "../../shared/images";
  *   server -> {type:"enrolled", agentId, serverName}
  *   agent  -> {type:"status", info}                            first message when paired, then every 30 seconds
  *   server -> {type:"welcome", serverName}
- *   server -> {type:"command", id, command}
+ *   server -> {type:"command", id, command, payload?}
  *   agent  -> {type:"ack", id, ok, error?, result?}
  *   agent  -> {type:"inventory", inventory}                    when connected and after changes
  */
 export const PROTOCOL_VERSION = 1;
 
-/** Commands are fixed operations. They never carry a shell command, path or URL. */
-export const COMMAND_TYPES = ["update", "unpair", "ping", "refresh"] as const;
+/**
+ * Commands are fixed operations. They never carry a shell command, path or URL. Only "update-container" has a
+ * payload: the service, the image it already uses and the digest of the build to install. The agent refuses it
+ * unless container updates were allowed on its machine.
+ */
+export const COMMAND_TYPES = ["update", "unpair", "ping", "refresh", "update-container"] as const;
 export type CommandType = (typeof COMMAND_TYPES)[number];
 
 export function challengeMessage(nonce: string, eph: string): string {
@@ -56,6 +60,7 @@ export const agentInfoSchema = z.object({
   arch: z.string().max(32),
   hostname: z.string().max(255),
   mode: z.enum(["binary", "docker"]),
+  canUpdate: z.boolean().default(false),
 });
 
 export type AgentInfo = z.infer<typeof agentInfoSchema>;

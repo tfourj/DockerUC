@@ -54,6 +54,7 @@ export function enrollRateLimited(ip: string, now = Date.now()): boolean {
 
 export type CommandRow = typeof commands.$inferSelect;
 export type AckResult = { ok: boolean; error?: string; result?: Record<string, unknown>; timedOut?: boolean };
+type SendOptions = { ttlMs?: number; payload?: Record<string, string> };
 type AckHook = (command: CommandRow, ack: AckResult) => void;
 type InventoryHook = (agent: AgentRow, inventory: Inventory) => void;
 type AgentRow = typeof agents.$inferSelect;
@@ -265,6 +266,7 @@ class AgentHub {
         arch: info.arch,
         hostname: info.hostname,
         mode: info.mode,
+        canUpdate: info.canUpdate,
         lastSeenAt: new Date(),
         ...extra,
       })
@@ -348,9 +350,9 @@ class AgentHub {
   }
 
   /** Queue a command. It is delivered now if the agent is connected, otherwise on reconnect until it expires. */
-  send(agentId: string, type: CommandType, opts: { ttlMs?: number } = {}): CommandRow {
+  send(agentId: string, type: CommandType, opts: SendOptions = {}): CommandRow {
     const expiresAt = new Date(Date.now() + (opts.ttlMs ?? 60_000));
-    const row = db.insert(commands).values({ agentId, type, expiresAt }).returning().get();
+    const row = db.insert(commands).values({ agentId, type, payload: opts.payload, expiresAt }).returning().get();
     const conn = this.sessions.get(agentId);
     if (conn) this.push(conn, row);
     return row;
@@ -386,7 +388,8 @@ class AgentHub {
   }
 
   private push(conn: Conn, row: CommandRow) {
-    this.write(conn, { type: "command", id: row.id, command: row.type });
+    const payload = row.payload ? { payload: row.payload } : {};
+    this.write(conn, { type: "command", id: row.id, command: row.type, ...payload });
     db.update(commands)
       .set({ status: row.status === "pending" ? "sent" : row.status, sentAt: new Date(), attempts: row.attempts + 1 })
       .where(eq(commands.id, row.id))

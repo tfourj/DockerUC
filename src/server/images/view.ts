@@ -1,30 +1,73 @@
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "../db/client";
-import { containers, images, servers } from "../db/schema";
+import { agents, containers, images, servers, serviceUpdates } from "../db/schema";
 import { getSettings } from "../settings";
-import { evaluateImage, parseImageRef, registryUrl } from "../../shared/images";
+import { evaluateImage, newerBuild, parseImageRef, registryUrl } from "../../shared/images";
 import { compareNames } from "../../shared/sort";
 
 export type ContainerRow = typeof containers.$inferSelect;
 export type ImageRow = typeof images.$inferSelect;
 
-export function evaluateRow(container: ContainerRow, image: ImageRow | null) {
+export type ServiceUpdateRow = typeof serviceUpdates.$inferSelect;
+
+/** An update that got no answer for this long, for example because the agent is gone, no longer counts as running. */
+export const UPDATE_TTL_MS = 25 * 60_000;
+
+export function isUpdating(update: ServiceUpdateRow | null, now = Date.now()): boolean {
+  return update?.status === "updating" && now - (update.changedAt?.getTime() ?? 0) < UPDATE_TTL_MS;
+}
+
+function remoteOf(image: ImageRow | null) {
   const { minAgeDays, failedChecksBeforeAlert } = getSettings();
-  const remote = image && {
-    ...image,
-    minAgeDays: image.minAgeDays ?? minAgeDays,
-    failing: image.failures >= failedChecksBeforeAlert,
-  };
-  return evaluateImage(container, remote);
+  return (
+    image && {
+      ...image,
+      minAgeDays: image.minAgeDays ?? minAgeDays,
+      failing: image.failures >= failedChecksBeforeAlert,
+    }
+  );
+}
+
+export function evaluateRow(container: ContainerRow, image: ImageRow | null) {
+  return evaluateImage(container, remoteOf(image));
+}
+
+/** Services with everything that decides about their updates. */
+export function serviceRows(serverId?: string) {
+  const sameService = and(
+    eq(serviceUpdates.serverId, containers.serverId),
+    eq(serviceUpdates.project, containers.project),
+    eq(serviceUpdates.service, containers.service),
+  );
+  return db
+    .select({ container: containers, server: servers, image: images, update: serviceUpdates, agent: agents })
+    .from(containers)
+    .innerJoin(servers, eq(servers.id, containers.serverId))
+    .leftJoin(agents, eq(agents.serverId, containers.serverId))
+    .leftJoin(images, eq(images.key, containers.imageKey))
+    .leftJoin(serviceUpdates, sameService)
+    .where(serverId ? eq(containers.serverId, serverId) : undefined)
+    .all();
+}
+
+export type ServiceRow = ReturnType<typeof serviceRows>[number];
+
+/** The build an update would install, and whether that happens by itself. */
+export function updatePlan({ container, server, image, update, agent }: ServiceRow) {
+  const build = agent?.canUpdate && container.state === "running" ? newerBuild(container, remoteOf(image)) : null;
+  return { build, auto: !!agent?.canUpdate && (update?.autoUpdate ?? server.autoUpdate) };
 }
 
 /** A service with its image and update state, for the UI. */
-function serialize(container: ContainerRow, serverName: string, image: ImageRow | null) {
+function serialize(row: ServiceRow) {
+  const { container, server, image, update, agent } = row;
+  const plan = updatePlan(row);
+  const failed = update?.error && update.target === plan.build?.digest;
   const { notifiedTarget, ...rest } = container;
   const ref = parseImageRef(container.image);
   return {
     ...rest,
-    serverName,
+    serverName: server.name,
     ...evaluateRow(container, image),
     registryUrl: ref ? registryUrl(ref) : null,
     latestDigest: image?.digest ?? null,
@@ -36,6 +79,11 @@ function serialize(container: ContainerRow, serverName: string, image: ImageRow 
     skippedTarget: image?.skippedTarget ?? null,
     prereleases: image?.prereleases ?? false,
     minAgeDays: image?.minAgeDays ?? null,
+    ...plan,
+    canUpdate: agent?.canUpdate ?? false,
+    autoUpdate: update?.autoUpdate ?? null,
+    updating: isUpdating(update),
+    updateError: failed ? update.error : null,
   };
 }
 
@@ -43,14 +91,8 @@ export type ImageView = ReturnType<typeof serialize>;
 
 /** Services of all servers or one, ordered by server, project and service. Projects come before single containers. */
 export function listImages(serverId?: string): ImageView[] {
-  return db
-    .select({ container: containers, serverName: servers.name, image: images })
-    .from(containers)
-    .innerJoin(servers, eq(servers.id, containers.serverId))
-    .leftJoin(images, eq(images.key, containers.imageKey))
-    .where(serverId ? eq(containers.serverId, serverId) : undefined)
-    .all()
-    .map((row) => serialize(row.container, row.serverName, row.image))
+  return serviceRows(serverId)
+    .map(serialize)
     .sort(
       (a, b) =>
         compareNames(a.serverName, b.serverName) ||

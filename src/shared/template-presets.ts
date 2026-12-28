@@ -35,6 +35,12 @@ const EVENTS: Record<EventType, EventSpec> = {
     key: ["server"],
     more: ["project", "image", "time"],
   },
+  container_update_failed: {
+    icon: "⚠️",
+    summary: "{service} on {server} could not be updated",
+    key: ["error"],
+    more: ["project", "image", "time"],
+  },
   image_check_failed: { icon: "⚠️", summary: "{image} could not be checked", key: ["error"], more: ["time"] },
   docker_unreachable: { icon: "🛑", summary: "Docker is unreachable on {server}", key: ["error"], more: ["time"] },
   docker_recovered: { icon: "✅", summary: "Docker is reachable on {server} again", key: [], more: ["time"] },
@@ -57,6 +63,7 @@ const EVENTS: Record<EventType, EventSpec> = {
 const SIMPLE: Record<EventType, { title: string; line: string }> = {
   update_available: { title: "Updates {server}", line: "{updates}" },
   image_updated: { title: "Updated {service}", line: "{server}: {current} → {latest}" },
+  container_update_failed: { title: "Update failed", line: "{server} {service}: {error}" },
   image_check_failed: { title: "Check failed", line: "{image}: {error}" },
   docker_unreachable: { title: "Docker down {server}", line: "{error}" },
   docker_recovered: { title: "Docker up", line: "{server}" },

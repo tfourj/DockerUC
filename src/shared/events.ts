@@ -2,6 +2,7 @@
 export const EVENT_TYPES = [
   "update_available",
   "image_updated",
+  "container_update_failed",
   "image_check_failed",
   "docker_unreachable",
   "docker_recovered",
@@ -20,6 +21,7 @@ export type EventType = (typeof EVENT_TYPES)[number];
 export const EVENT_LABELS: Record<EventType, string> = {
   update_available: "Update available",
   image_updated: "Image updated",
+  container_update_failed: "Container update failed",
   image_check_failed: "Image check failed",
   docker_unreachable: "Docker unreachable",
   docker_recovered: "Docker reachable again",
@@ -38,6 +40,7 @@ export type Severity = "info" | "success" | "warning" | "error";
 export const DEFAULT_EVENT_SEVERITY: Record<EventType, Severity> = {
   update_available: "info",
   image_updated: "success",
+  container_update_failed: "error",
   image_check_failed: "warning",
   docker_unreachable: "error",
   docker_recovered: "success",
@@ -54,6 +57,7 @@ export const DEFAULT_EVENT_SEVERITY: Record<EventType, Severity> = {
 /** Events a new channel subscribes to by default. Noisy connection events and sign-ins are opt-in. */
 export const DEFAULT_CHANNEL_EVENTS: EventType[] = [
   "update_available",
+  "container_update_failed",
   "image_check_failed",
   "docker_unreachable",
   "docker_recovered",

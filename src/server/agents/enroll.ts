@@ -80,6 +80,7 @@ export function redeemEnrollment(token: string, publicKey: string, info: AgentIn
         arch: info.arch,
         hostname: info.hostname,
         mode: info.mode,
+        canUpdate: info.canUpdate,
         // Re-pairing keeps the previous agent's choice.
         autoUpdate: existing?.autoUpdate ?? true,
         enrolledAt: now,

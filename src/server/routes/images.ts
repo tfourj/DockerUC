@@ -4,7 +4,8 @@ import { z } from "zod";
 import { db } from "../db/client";
 import { images } from "../db/schema";
 import { checkImages, checkProgress } from "../images/checker";
-import { imageRows, listImages, usedImageKeys } from "../images/view";
+import { saveServiceUpdate, startUpdate } from "../images/updates";
+import { imageRows, listImages, serviceRows, usedImageKeys } from "../images/view";
 import { MAX_AGE_DAYS, TAG_POLICIES } from "../../shared/images";
 import { parseBody } from "./util";
 
@@ -45,5 +46,25 @@ imageRoutes.patch("/settings", async (c) => {
   const policyChanged = body.policy !== undefined && body.policy !== row.policy;
   const prereleasesChanged = body.prereleases !== undefined && body.prereleases !== row.prereleases;
   if (policyChanged || prereleasesChanged || (row.ignored && body.ignored === false)) void checkImages([key]);
+  return c.json({ ok: true });
+});
+
+const findService = (id: string) => serviceRows().find((row) => row.container.id === id);
+
+/** Installs the newer build of a service now, even if it is not old enough for an automatic update. */
+imageRoutes.post("/:id/update", (c) => {
+  const row = findService(c.req.param("id"));
+  if (!row) return c.json({ error: "not found" }, 404);
+  const error = startUpdate(row);
+  return error ? c.json({ error }, 409) : c.json({ ok: true });
+});
+
+/** Turns automatic updates of a service on or off. Null uses the server's setting. */
+imageRoutes.patch("/:id/auto-update", async (c) => {
+  const row = findService(c.req.param("id"));
+  if (!row) return c.json({ error: "not found" }, 404);
+  const body = await parseBody(c, z.object({ enabled: z.boolean().nullable() }));
+  if (body instanceof Response) return body;
+  saveServiceUpdate(row.container, { autoUpdate: body.enabled });
   return c.json({ ok: true });
 });

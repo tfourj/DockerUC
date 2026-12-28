@@ -1,0 +1,185 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import { createEnrollmentToken } from "../src/server/agents/enroll";
+import { generateSigningKey } from "../src/server/crypto/signing";
+import { db } from "../src/server/db/client";
+import { commands, events, images, servers } from "../src/server/db/schema";
+import { saveInventory } from "../src/server/images/inventory";
+import { notifyUpdates } from "../src/server/images/notify";
+import { mayAutoUpdate, runAutoUpdates, saveServiceUpdate, startUpdate } from "../src/server/images/updates";
+import { listImages, serviceRows } from "../src/server/images/view";
+import type { InventoryItem } from "../src/shared/images";
+import { FakeAgent, info } from "./fake-agent";
+
+const digest = (char: string) => `sha256:${char.repeat(64)}`;
+const [OLD, NEW, NEWER] = [digest("a"), digest("b"), digest("c")];
+const KEY = "docker.io/library/nginx:1.29";
+const DAY = 86_400_000;
+
+let serverId: string;
+let agent: FakeAgent;
+
+const item = (partial: Partial<InventoryItem> = {}): InventoryItem => ({
+  project: "web",
+  service: "nginx",
+  container: "web-nginx-1",
+  replicas: 1,
+  state: "running",
+  image: "nginx:1.29",
+  imageId: partial.digests?.[0] ?? OLD,
+  digests: [OLD],
+  labels: {},
+  env: {},
+  createdAt: "2026-01-01T00:00:00Z",
+  ...partial,
+});
+const report = (...items: InventoryItem[]) => saveInventory(serverId, { dockerVersion: "29", error: "", items });
+/** Pretends the registry was asked. */
+const offer = (set: Partial<typeof images.$inferInsert>) =>
+  db.update(images).set({ checkedAt: new Date(), digestSince: new Date(Date.now() - 3 * DAY), ...set }).run();
+const auto = (enabled: boolean) => db.update(servers).set({ autoUpdate: enabled }).run();
+const sent = () => db.select().from(commands).where(eq(commands.type, "update-container")).all();
+const eventsOf = (type: string) =>
+  db.select().from(events).where(eq(events.serverId, serverId)).all().filter((e) => e.type === type);
+const row = () => serviceRows(serverId)[0]!;
+
+function connect(canUpdate: boolean) {
+  const key = generateSigningKey();
+  const token = createEnrollmentToken(serverId).token.split(".")[0];
+  // Pairing is limited per address.
+  new FakeAgent(key, crypto.randomUUID()).hello().send({ type: "enroll", token, info });
+  agent = new FakeAgent(key).hello().send({ type: "status", info: { ...info, canUpdate } });
+  expect(agent.receive().type).toBe("welcome");
+}
+
+beforeEach(() => {
+  db.delete(images).run();
+  db.delete(servers).run();
+  serverId = db.insert(servers).values({ name: "nas" }).returning().get().id;
+  connect(true);
+  report(item());
+  offer({ digest: NEW });
+});
+
+describe("container updates", () => {
+  test("automatic updates are off by default and name the exact build", () => {
+    runAutoUpdates();
+    expect(sent()).toHaveLength(0);
+    auto(true);
+    runAutoUpdates();
+    runAutoUpdates();
+    expect(sent()).toHaveLength(1);
+    expect(agent.receive()).toMatchObject({
+      command: "update-container",
+      payload: { project: "web", service: "nginx", image: "nginx:1.29", digest: NEW },
+    });
+    expect(listImages(serverId)[0]).toMatchObject({ updating: true, auto: true, autoUpdate: null });
+  });
+
+  test("a service can opt out or in, also after it was gone", () => {
+    auto(true);
+    saveServiceUpdate(row().container, { autoUpdate: false });
+    report();
+    report(item());
+    offer({ digest: NEW });
+    runAutoUpdates();
+    expect(sent()).toHaveLength(0);
+    auto(false);
+    saveServiceUpdate(row().container, { autoUpdate: true });
+    runAutoUpdates();
+    expect(sent()).toHaveLength(1);
+  });
+
+  test("waits for the minimum age, but can be started by hand", () => {
+    auto(true);
+    offer({ digest: NEW, digestSince: new Date() });
+    runAutoUpdates();
+    expect(sent()).toHaveLength(0);
+    expect(startUpdate(row())).toBeNull();
+    expect(startUpdate(row())).toBe("the update is already running");
+    expect(sent()).toHaveLength(1);
+  });
+
+  test("never changes the tag, but installs its new build next to a newer version", () => {
+    auto(true);
+    offer({ digest: OLD, newestTag: "1.30", newestSince: new Date(0) });
+    runAutoUpdates();
+    expect(sent()).toHaveLength(0);
+    expect(startUpdate(row())).toContain("no newer build");
+    offer({ digest: NEW });
+    runAutoUpdates();
+    expect(sent()[0]!.payload).toMatchObject({ image: "nginx:1.29", digest: NEW });
+  });
+
+  test("leaves ignored, stopped and digest pinned services alone", () => {
+    auto(true);
+    offer({ digest: NEW, ignored: true });
+    runAutoUpdates();
+    offer({ digest: NEW, ignored: false });
+    for (const other of [{ state: "exited" }, { image: `nginx:1.29@${OLD}` }]) {
+      report(item(other));
+      runAutoUpdates();
+    }
+    expect(sent()).toHaveLength(0);
+  });
+
+  test("needs the permission of the machine", () => {
+    agent.end();
+    connect(false);
+    report(item());
+    auto(true);
+    runAutoUpdates();
+    expect(startUpdate(row())).toBe("container updates are not allowed on this server");
+    expect(sent()).toHaveLength(0);
+    expect(listImages(serverId)[0]).toMatchObject({ build: null, auto: false });
+  });
+
+  test("a build that was rolled back is reported once and not tried again", () => {
+    auto(true);
+    runAutoUpdates();
+    const command = agent.receive();
+    agent.send({ type: "ack", id: command.id, ok: false, error: "it stopped", result: { rolledBack: true } });
+    runAutoUpdates();
+    expect(sent()).toHaveLength(1);
+    expect(eventsOf("container_update_failed")).toHaveLength(1);
+    expect(listImages(serverId)[0]).toMatchObject({ updating: false, updateError: "it stopped" });
+
+    offer({ digest: NEWER });
+    expect(listImages(serverId)[0]!.updateError).toBeNull();
+    runAutoUpdates();
+    expect(sent()).toHaveLength(2);
+  });
+
+  test("other failures are repeated later without another message", () => {
+    auto(true);
+    runAutoUpdates();
+    agent.send({ type: "ack", id: agent.receive().id, ok: false, error: "could not pull" });
+    const { update } = row();
+    expect(mayAutoUpdate(update, NEW)).toBe(false);
+    expect(mayAutoUpdate(update, NEW, Date.now() + 7 * 3600_000)).toBe(true);
+    startUpdate(row());
+    agent.send({ type: "ack", id: agent.receive().id, ok: false, error: "could not pull" });
+    expect(eventsOf("container_update_failed")).toHaveLength(1);
+  });
+
+  test("updates one service at a time and not twice before the next report", () => {
+    report(item(), item({ service: "other", container: "web-other-1" }));
+    offer({ digest: NEW });
+    auto(true);
+    runAutoUpdates();
+    expect(sent()).toHaveLength(1);
+    agent.send({ type: "ack", id: agent.receive().id, ok: true, result: { updated: true } });
+    expect(sent().map((c) => c.payload!.service).sort()).toEqual(["nginx", "other"]);
+    agent.send({ type: "ack", id: agent.receive().id, ok: true, result: { updated: true } });
+    expect(sent()).toHaveLength(2);
+  });
+
+  test("available updates are only notified when they are not installed automatically", () => {
+    auto(true);
+    notifyUpdates([KEY]);
+    expect(eventsOf("update_available")).toHaveLength(0);
+    auto(false);
+    notifyUpdates([KEY]);
+    expect(eventsOf("update_available")).toHaveLength(1);
+  });
+});

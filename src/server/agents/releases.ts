@@ -183,7 +183,7 @@ export type UpdateCheck =
 export async function checkAgentUpdateNow(agentId: string): Promise<UpdateCheck> {
   const agent = db.select().from(agents).where(eq(agents.id, agentId)).get();
   if (!agent) return { ok: false, error: "no agent paired" };
-  if (agent.mode === "docker") return { ok: false, error: "pull the new agent image to update this agent" };
+  if (agent.mode === "docker") return { ok: false, error: "update the dockeruc-agent image to update this agent" };
   if (!agentHub.isConnected(agent.id)) return { ok: false, error: "agent is not connected" };
   await refreshReleases();
   if (lastError) return { ok: false, error: `could not check for releases: ${lastError}` };

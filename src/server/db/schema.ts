@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type { TagPolicy } from "../../shared/images";
 
 const now = sql`(unixepoch() * 1000)`;
@@ -119,6 +119,8 @@ export const servers = sqliteTable("servers", {
   /** Patterns of services that are left out, see src/shared/exclude.ts. */
   excludedImages: text({ mode: "json" }).$type<string[]>().notNull().default([]),
   excludedContainers: text({ mode: "json" }).$type<string[]>().notNull().default([]),
+  /** Replace containers when a newer build of their image is ready, unless a service overrides it. */
+  autoUpdate: bool().notNull().default(false),
   createdAt: ts().notNull().default(now),
   updatedAt: ts().notNull().default(now),
 });
@@ -145,6 +147,8 @@ export const agents = sqliteTable("agents", {
   latestVersion: text(),
   lastUpdateError: text(),
   updateCheckedAt: ts(),
+  /** Container updates were allowed on the machine. The server cannot change this. */
+  canUpdate: bool().notNull().default(false),
 });
 
 export const enrollmentTokens = sqliteTable("enrollment_tokens", {
@@ -166,6 +170,7 @@ export const commands = sqliteTable(
       .notNull()
       .references(() => agents.id, { onDelete: "cascade" }),
     type: text().notNull(),
+    payload: text({ mode: "json" }).$type<Record<string, string>>(),
     status: text().notNull().default("pending"),
     attempts: integer().notNull().default(0),
     createdAt: ts().notNull().default(now),
@@ -209,6 +214,29 @@ export const containers = sqliteTable(
     uniqueIndex("containers_service_idx").on(t.serverId, t.project, t.service),
     index("containers_image_idx").on(t.imageKey),
   ],
+);
+
+/** Automatic updates of a service and how its last one went. Kept when the service is gone for a while. */
+export const serviceUpdates = sqliteTable(
+  "service_updates",
+  {
+    serverId: text()
+      .notNull()
+      .references(() => servers.id, { onDelete: "cascade" }),
+    project: text().notNull(),
+    service: text().notNull(),
+    /** Null uses the server's setting. */
+    autoUpdate: bool(),
+    /** rolled_back: the new build did not work, so it is not tried again automatically. Null when all is well. */
+    status: text().$type<"updating" | "failed" | "rolled_back">(),
+    /** Digest of the build being installed or that failed. */
+    target: text(),
+    error: text(),
+    /** Failure already notified, so each is sent once. */
+    notifiedTarget: text(),
+    changedAt: ts(),
+  },
+  (t) => [primaryKey({ columns: [t.serverId, t.project, t.service] })],
 );
 
 /** What the registry offers for an image tag, shared by every server that uses it. */

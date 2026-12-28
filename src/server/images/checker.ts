@@ -8,6 +8,7 @@ import { RegistryClient } from "../registry/client";
 import { getSettings } from "../settings";
 import { imageVersion, newestTag, parseTag, versionTagsFor, type TagPolicy } from "../../shared/images";
 import { notifyUpdates } from "./notify";
+import { runAutoUpdates } from "./updates";
 import { imageRows, usedImageKeys, type ImageRow } from "./view";
 
 const log = createLogger("images");
@@ -220,6 +221,7 @@ export function dueRetries(
 }
 
 function tick() {
+  runAutoUpdates();
   if (checkProgress().running) return;
   // Updates that waited long enough since the last check.
   notifyUpdates(usedImageKeys());
