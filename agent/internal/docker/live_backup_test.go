@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -39,13 +38,7 @@ volumes:
 func TestLiveBackup(t *testing.T) {
 	l := newLive(t)
 	l.client.StateDir = t.TempDir()
-	helper := filepath.Join(l.dir, "helper")
-	build := exec.Command("go", "build", "-o", helper, "../../cmd/dockeruc-agent")
-	build.Env = append(os.Environ(), "GOOS=linux", "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	executable = func() (string, error) { return helper, nil }
+	useHelper(t, l.dir)
 
 	first := l.publish(t, "1", serve)
 	l.write(t, "note", "")
@@ -109,7 +102,7 @@ func TestLiveBackup(t *testing.T) {
 
 	image := liveRegistry + "/duc-live/app:latest"
 	second := l.publish(t, "2", serve)
-	if _, err := l.client.Update(ctx, Target{"duc-live", "app", image, second}); err != nil {
+	if _, err := l.client.Update(ctx, Target{Project: "duc-live", Service: "app", Image: image, Digest: second}); err != nil {
 		t.Fatal(err)
 	}
 	change := func() {
@@ -154,7 +147,7 @@ func TestLiveBackup(t *testing.T) {
 			}
 		}
 		sh("test ! -e /data/" + stagedDir + " && test ! -e /data/" + replacedDir)
-		if _, err := l.client.Update(ctx, Target{"duc-live", "app", image, second}); err != nil {
+		if _, err := l.client.Update(ctx, Target{Project: "duc-live", Service: "app", Image: image, Digest: second}); err != nil {
 			t.Fatal(err)
 		}
 		change()

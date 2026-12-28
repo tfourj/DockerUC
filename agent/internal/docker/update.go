@@ -26,16 +26,30 @@ var (
 	// selfTime is how long a new agent has to connect before the old one takes over again.
 	selfTime     = 2 * time.Minute
 	pollTime     = time.Second
+	tagFormat    = regexp.MustCompile(`^\w[\w.-]{0,127}$`)
 	digestFormat = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 )
 
 // Target names a service and the build it should run. Image has to be what the service uses already, so an update
-// can never bring in another image.
+// can never bring in another image. Tag is only set to change to another version of it.
 type Target struct {
 	Project string `json:"project"`
 	Service string `json:"service"`
 	Image   string `json:"image"`
 	Digest  string `json:"digest"`
+	Tag     string `json:"tag"`
+}
+
+// next is the image name after the update.
+func (t Target) next() (string, error) {
+	if t.Tag == "" {
+		return t.Image, nil
+	}
+	repo, _, err := splitImage(t.Image)
+	if err == nil && !tagFormat.MatchString(t.Tag) {
+		err = errors.New("the tag is invalid")
+	}
+	return repo + ":" + t.Tag, err
 }
 
 // Outcome tells the server how an update ended.
@@ -225,8 +239,13 @@ func (c *Client) fetch(ctx context.Context, name, digest string, old imageDetail
 }
 
 // Update pulls one exact build of the image a service already uses and replaces the service's containers with it.
-// When the new container does not come up, the old one is put back.
-func (c *Client) Update(ctx context.Context, target Target) (Outcome, error) {
+// When the new container does not come up, the old one is put back. For another version, the tag in the compose file
+// is changed first and put back likewise.
+func (c *Client) Update(ctx context.Context, target Target) (outcome Outcome, err error) {
+	next, err := target.next()
+	if err != nil {
+		return Outcome{}, err
+	}
 	done, err := c.engage(Scope{target.Project, target.Service})
 	if err != nil {
 		return Outcome{}, err
@@ -247,19 +266,34 @@ func (c *Client) Update(ctx context.Context, target Target) (Outcome, error) {
 			return Outcome{}, fmt.Errorf("could not read the current image: %w", err)
 		}
 	}
-	log.Printf("updating %s to %s", found[0].name(), target.Digest)
-	img, platform, err := c.fetch(ctx, target.Image, target.Digest, oldImages[found[0].Image])
+	if next != target.Image {
+		if _, err := c.changeCompose(ctx, found[0], target.Image, next, true); err != nil {
+			return Outcome{}, err
+		}
+	}
+	log.Printf("updating %s to %s %s", found[0].name(), next, target.Digest)
+	img, platform, err := c.fetch(ctx, next, target.Digest, oldImages[found[0].Image])
 	if err != nil {
 		return Outcome{}, err
 	}
+	if next != target.Image {
+		changed, err := c.changeCompose(ctx, found[0], target.Image, next, false)
+		if err != nil {
+			return Outcome{}, err
+		}
+		defer func() {
+			if changed && !outcome.Updated {
+				c.undoCompose(ctx, found[0], next, target.Image)
+			}
+		}()
+	}
 
-	var outcome Outcome
 	for _, d := range found {
-		if d.Image == img.ID {
+		if d.Image == img.ID && next == target.Image {
 			continue
 		}
-		if err := c.replace(ctx, d, oldImages[d.Image], img, platform); err != nil {
-			if !outcome.Updated {
+		if err := c.replace(ctx, d.withImage(next), oldImages[d.Image], img, platform); err != nil {
+			if !outcome.Updated && next == target.Image {
 				c.restoreTag(ctx, d)
 			}
 			var failed rolledBackError
@@ -269,6 +303,15 @@ func (c *Client) Update(ctx context.Context, target Target) (Outcome, error) {
 		outcome.Updated = true
 	}
 	return outcome, nil
+}
+
+// undoCompose puts the old version back into the compose file after its container was put back.
+func (c *Client) undoCompose(ctx context.Context, d details, from, to string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	if _, err := c.changeCompose(ctx, d, from, to, false); err != nil {
+		log.Printf("the old version of %s runs again, but the compose file still has the new one: %v", d.name(), err)
+	}
 }
 
 // rolledBackError is why a new container was given up. The old one runs again.
@@ -480,9 +523,23 @@ func (c *Client) recoverUpdates(ctx context.Context) error {
 		}
 		d.Name = original
 		current, replaced := byName[original]
+		undo := func() {}
+		if replaced {
+			// An interrupted change of the version left the new one in the compose file.
+			next, err := c.inspect(ctx, current.ID)
+			if err != nil {
+				return err
+			}
+			if from, to := str(next.Config, "Image"), str(d.Config, "Image"); from != to && sameRepository(from, to) {
+				undo = func() { c.undoCompose(ctx, d, from, to) }
+			}
+		}
 		if old.ID == selfID {
 			// This agent was replaced and restarted before the new one took over.
-			go func() { log.Print(c.awaitTakeover(context.WithoutCancel(ctx), d, current.ID)) }()
+			go func() {
+				log.Print(c.awaitTakeover(context.WithoutCancel(ctx), d, current.ID))
+				undo()
+			}()
 			continue
 		}
 		if replaced && current.State == "running" {
@@ -493,6 +550,7 @@ func (c *Client) recoverUpdates(ctx context.Context) error {
 			continue
 		}
 		log.Print(c.rollBack(ctx, d, current.ID, errors.New("the update was interrupted")))
+		undo()
 	}
 	return nil
 }

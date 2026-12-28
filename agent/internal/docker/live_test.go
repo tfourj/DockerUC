@@ -1,7 +1,9 @@
 package docker
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -81,26 +83,44 @@ CMD `+command+`
 	run(t, "push", "-q", built)
 	run(t, "image", "rm", "-f", built)
 
+	digest := l.publishAs(t, "build", "latest")
+	t.Cleanup(func() { quiet("image", "rm", "-f", repo+"@"+digest, repo+":latest") })
+	return digest
+}
+
+// publishAs points a tag in the registry at another tag or digest.
+func (l live) publishAs(t *testing.T, from, to string) string {
+	t.Helper()
 	manifests := "http://" + liveRegistry + "/v2/duc-live/app/manifests/"
 	accept := "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, " +
 		"application/vnd.docker.distribution.manifest.v2+json"
-	request, _ := http.NewRequest(http.MethodGet, manifests+"build", nil)
+	request, _ := http.NewRequest(http.MethodGet, manifests+from, nil)
 	request.Header.Set("Accept", accept)
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer response.Body.Close()
-	request, _ = http.NewRequest(http.MethodPut, manifests+"latest", response.Body)
+	request, _ = http.NewRequest(http.MethodPut, manifests+to, response.Body)
 	request.Header.Set("Content-Type", response.Header.Get("Content-Type"))
 	put, err := http.DefaultClient.Do(request)
 	if err != nil || put.StatusCode != http.StatusCreated {
 		t.Fatalf("could not publish: %v %v", put, err)
 	}
 	put.Body.Close()
-	digest := response.Header.Get("Docker-Content-Digest")
-	t.Cleanup(func() { quiet("image", "rm", "-f", repo+"@"+digest, repo+":latest") })
-	return digest
+	return response.Header.Get("Docker-Content-Digest")
+}
+
+// useHelper builds the program that runs in helper containers.
+func useHelper(t *testing.T, dir string) {
+	t.Helper()
+	helper := filepath.Join(dir, "helper")
+	build := exec.Command("go", "build", "-o", helper, "../../cmd/dockeruc-agent")
+	build.Env = append(os.Environ(), "GOOS=linux", "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	executable = func() (string, error) { return helper, nil }
 }
 
 const serve = `["sh","-c","while true; do sleep 1; done"]`
@@ -214,6 +234,119 @@ func TestLiveUpdate(t *testing.T) {
 	target.Image = "alpine:latest"
 	if _, err := update(second); err == nil {
 		t.Error("another image was accepted")
+	}
+	if run(t, "inspect", "--format", "{{.Id}}", name) != id {
+		t.Error("a refused update changed the container")
+	}
+}
+
+const liveVersionCompose = `
+services:
+  # app:1 is what runs first
+  app:
+    image: "` + liveRegistry + `/duc-live/app:1" # keep this
+    stop_grace_period: 1s
+    volumes: ["data:/data"]
+volumes:
+  data:
+`
+
+func TestLiveVersion(t *testing.T) {
+	l := newLive(t)
+	l.client.StateDir = t.TempDir()
+	useHelper(t, l.dir)
+	repo := liveRegistry + "/duc-live/app"
+	release := func(tag, command string) string {
+		digest := l.publish(t, tag, command)
+		l.publishAs(t, digest, tag)
+		t.Cleanup(func() { quiet("image", "rm", "-f", repo+":"+tag) })
+		return digest
+	}
+	first, second, broken := release("1", serve), release("2", serve), release("3", `["sh","-c","exit 3"]`)
+	file := l.write(t, "compose.yml", liveVersionCompose)
+	if err := os.Chmod(file, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	run(t, "compose", "-p", "duc-live", "-f", file, "up", "-d", "--wait", "--quiet-pull")
+	const name = "duc-live-app-1"
+	anonymous := run(t, "inspect", "--format",
+		`{{range .Mounts}}{{if eq .Destination "/anonymous"}}{{.Name}}{{end}}{{end}}`, name)
+	t.Cleanup(func() {
+		quiet("compose", "-p", "duc-live", "down", "-v", "-t", "1")
+		quiet("volume", "rm", anonymous)
+	})
+	run(t, "exec", name, "sh", "-c", "echo one > /data/f")
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	// check compares what runs and that nothing but the tag changed in the file.
+	check := func(version string) {
+		t.Helper()
+		data, err := os.ReadFile(file)
+		want := strings.Replace(liveVersionCompose, `/duc-live/app:1"`, "/duc-live/app:"+version+`"`, 1)
+		if err != nil || string(data) != want {
+			t.Errorf("compose file has %s, %v", data, err)
+		}
+		if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o640 {
+			t.Errorf("got mode %v, %v", info.Mode(), err)
+		}
+		got := run(t, "inspect", "--format", "{{.Config.Image}} {{.State.Running}}", name)
+		if got != repo+":"+version+" true" || run(t, "exec", name, "cat", "/version") != version {
+			t.Errorf("got %s, want version %s", got, version)
+		}
+		if left := run(t, "ps", "-aq", "--filter", "label="+helperLabel); left != "" {
+			t.Errorf("helpers are left: %s", left)
+		}
+	}
+	update := func(from, to, digest string) (Outcome, error) {
+		return l.client.Update(ctx, Target{Project: "duc-live", Service: "app", Image: repo + ":" + from, Tag: to, Digest: digest})
+	}
+
+	out := &memory{}
+	open := func() (io.WriteCloser, error) { return out, nil }
+	if _, err := l.client.Backup(ctx, BackupOptions{Scope: Scope{Project: "duc-live"}}, open); err != nil {
+		t.Fatal(err)
+	}
+	if outcome, err := update("1", "2", second); err != nil || !outcome.Updated {
+		t.Fatalf("got %+v, %v", outcome, err)
+	}
+	check("2")
+	if outcome, err := update("2", "3", broken); err == nil || !outcome.RolledBack {
+		t.Errorf("broken version got %+v, %v", outcome, err)
+	} else {
+		t.Log(err)
+	}
+	check("2")
+	run(t, "compose", "-p", "duc-live", "-f", file, "up", "-d", "--wait", "--pull", "never")
+	check("2")
+
+	// An agent that stopped while the new version was not running yet.
+	l.write(t, "compose.yml", strings.Replace(liveVersionCompose, "/duc-live/app:1", "/duc-live/app:3", 1))
+	run(t, "rename", name, name+oldSuffix)
+	run(t, "stop", "-t", "1", name+oldSuffix)
+	run(t, "create", "--tmpfs", "/anonymous", "--name", name, repo+":3")
+	if err := l.client.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check("2")
+
+	// The backup from before the update brings back data, version and compose file.
+	run(t, "exec", name, "sh", "-c", "echo two > /data/f")
+	images := []ServiceImage{{Service: "app", Image: repo + ":1", Digest: first}}
+	if err := l.client.Restore(ctx, Scope{Project: "duc-live"}, images, bytes.NewReader(out.Bytes())); err != nil {
+		t.Fatal(err)
+	}
+	check("1")
+	if got := run(t, "exec", name, "cat", "/data/f"); got != "one" {
+		t.Errorf("data is %s", got)
+	}
+
+	// A version that comes from a variable is refused before anything changes.
+	id := run(t, "inspect", "--format", "{{.Id}}", name)
+	l.write(t, "compose.yml", strings.Replace(liveVersionCompose, "app:1\"", "app:${TAG:-1}\"", 1))
+	if _, err := update("1", "2", second); err == nil || !strings.Contains(err.Error(), "variable") {
+		t.Errorf("got %v", err)
+	} else {
+		t.Log(err)
 	}
 	if run(t, "inspect", "--format", "{{.Id}}", name) != id {
 		t.Error("a refused update changed the container")

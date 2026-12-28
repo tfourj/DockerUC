@@ -394,6 +394,8 @@ type imageChange struct {
 	container details
 	old, next imageDetails
 	platform  string
+	// from is the image name the service has now, when the backup is from an earlier version.
+	from string
 }
 
 // Restore brings back the data of a project and the builds it belongs to. Everything is downloaded and checked next to
@@ -428,7 +430,9 @@ func (c *Client) Restore(ctx context.Context, scope Scope, images []ServiceImage
 	defer func() {
 		if err != nil {
 			for _, change := range changes[replaced:] {
-				c.restoreTag(ctx, change.container)
+				if change.from == "" {
+					c.restoreTag(ctx, change.container)
+				}
 			}
 		}
 	}()
@@ -484,7 +488,17 @@ func (c *Client) Restore(ctx context.Context, scope Scope, images []ServiceImage
 		}
 	}
 	for _, change := range changes {
+		to := str(change.container.Config, "Image")
+		edited := false
+		if change.from != "" {
+			if edited, err = c.changeCompose(ctx, change.container, change.from, to, false); err != nil {
+				return errors.Join(fmt.Errorf("the data was restored, but not the version: %w", err), start())
+			}
+		}
 		if err := c.replace(ctx, change.container, change.old, change.next, change.platform); err != nil {
+			if edited {
+				c.undoCompose(ctx, change.container, to, change.from)
+			}
 			err = fmt.Errorf("the data was restored, but not the version of %s: %w", change.container.name(), err)
 			return errors.Join(err, start())
 		}
@@ -528,7 +542,10 @@ func (c *Client) imageChanges(ctx context.Context, scope Scope, inside, others [
 		if i < 0 || images[i].Digest == "" {
 			continue
 		}
-		if image := str(d.Config, "Image"); image != images[i].Image {
+		from := ""
+		if image := str(d.Config, "Image"); image != images[i].Image && sameRepository(image, images[i].Image) {
+			from = image
+		} else if image != images[i].Image {
 			return changes, fmt.Errorf("%s runs %s now, but the backup belongs to %s. Change the compose file back first",
 				d.name(), image, images[i].Image)
 		}
@@ -539,17 +556,22 @@ func (c *Client) imageChanges(ctx context.Context, scope Scope, inside, others [
 		if err != nil {
 			return changes, fmt.Errorf("could not read the current image of %s: %w", d.name(), err)
 		}
-		if slices.Contains(pickDigests(images[i].Image, old.RepoDigests), images[i].Digest) {
+		if from == "" && slices.Contains(pickDigests(images[i].Image, old.RepoDigests), images[i].Digest) {
 			continue
 		}
 		if err := errors.Join(d.checkSupported(), d.checkShared(slices.Concat(inside, others))); err != nil {
 			return changes, fmt.Errorf("%s: %w", d.name(), err)
 		}
+		if from != "" {
+			if _, err := c.changeCompose(ctx, d, from, images[i].Image, true); err != nil {
+				return changes, err
+			}
+		}
 		next, platform, err := c.fetch(ctx, images[i].Image, images[i].Digest, old)
 		if err != nil {
 			return changes, err
 		}
-		changes = append(changes, imageChange{d, old, next, platform})
+		changes = append(changes, imageChange{d.withImage(images[i].Image), old, next, platform, from})
 	}
 	return changes, nil
 }

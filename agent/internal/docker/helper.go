@@ -26,6 +26,9 @@ const (
 	replacedDir = ".dockeruc-replaced"
 )
 
+// helperEdit is a helper that can write but is never started.
+const helperEdit = "edit"
+
 // Modes of the program inside a helper container.
 const (
 	HelperClean = "helper-clean"
@@ -164,9 +167,9 @@ func (c *Client) createHelper(ctx context.Context, imageID string, sources []Sou
 		ID string `json:"Id"`
 	}
 	if err := c.sendJSON(ctx, "/containers/create", body, &created); err != nil {
-		return "", fmt.Errorf("could not open the volumes: %w", err)
+		return "", fmt.Errorf("could not open the volumes or folders: %w", err)
 	}
-	if mode == "" {
+	if mode == "" || mode == helperEdit {
 		return created.ID, nil
 	}
 	if err := c.copyProgram(ctx, created.ID); err != nil {
