@@ -145,7 +145,7 @@ does not connect within 2 minutes is replaced by the old one.
 ### Change the version
 
 Where container updates are allowed, the image menu has **Update to** for the newest version of the same major version
-and for a new major one. Automatic updates never do this. It needs an agent newer than 0.2.0.
+and for a new major one. Automatic updates never do this. It needs agent 0.3.0 or newer.
 
 The agent changes the tag in the compose file and replaces the container. If the new version does not start, both are
 put back. Nothing is changed when the file sets the version with a variable such as `${TAG}`, shares the image between
@@ -158,7 +158,7 @@ The next `docker compose up` creates the container once more, since its settings
 ### Start, stop and restart
 
 Where container updates are allowed, the image menu also has **Start**, **Stop** and **Restart**. They apply to all
-containers of the service. This needs an agent newer than 0.2.0.
+containers of the service. This needs agent 0.3.0 or newer.
 
 ### Exclude images
 
@@ -174,7 +174,7 @@ DockerUC can save a Compose project to an S3 storage before it updates one of it
 1. Add the storage in **Settings → Backups**. Your servers upload directly, so they must reach the endpoint too.
 2. Allow it on each machine: set `DOCKERUC_ALLOW_BACKUPS: "true"` in the agent's environment, or run
    `dockeruc-agent allow-backups on` and restart the service. **Allow backups** in the install dialog does it for new
-   agents. This needs an agent newer than 0.2.0.
+   agents. This needs agent 0.3.0 or newer.
 3. Turn on **Back up before updates** under **Edit** in the server menu. **Back up first** in the image menu overrides
    it for one service.
 
