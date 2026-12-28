@@ -23,6 +23,7 @@
 - Agent connection encrypted end to end, also over plain HTTP
 - Agents only read from Docker and never change a container
 - Docker Hub, GHCR, Quay, LSCR and any other registry, with sign-ins for private images
+- Minimum age for updates, and pre-releases left out even when `latest` points at one
 - Skip a version, ignore an image or choose which updates to follow for each one
 - Alerts for new updates, installed updates, failed checks and unreachable servers
 - Automatic updates for agents installed as a service

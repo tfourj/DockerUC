@@ -85,17 +85,26 @@ Images used by several servers are checked once.
 | Status       | Meaning                                                              |
 | ------------ | -------------------------------------------------------------------- |
 | Update       | A newer version tag exists, or the tag points at a newer build       |
+| Waiting      | A newer version exists, but is not old enough yet                    |
+| Pre-release  | A tag like `latest` points at a release candidate or beta            |
 | Up to date   | The newest build of the newest allowed version                       |
 | Skipped      | Only the skipped version is newer                                    |
 | Ignored      | Updates are ignored                                                  |
-| Pinned       | Set by digest only, there is no tag to follow                        |
+| Pinned       | Set by digest only. Write `name:tag@sha256:...` to get updates       |
 | Local build  | Built on the server, not pulled from a registry                      |
 | Check failed | The registry could not be read, hover the status to see why          |
 
 Newer versions are searched among tags of the same form, so `16.4-alpine` is compared with `17.0-alpine` and not with
 `17.0`. **Settings → General → Update to** limits them to the same major or minor version, or to rebuilds of the same
 tag. The image menu changes it for one image. Tags without a version, like `latest`, are followed by digest; their
-version is read from the image when it states one.
+version is read from the image, or from a version tag with the same digest.
+
+**Minimum age** in **Settings → General** (1 day by default) holds back an update until it is that old. A newer release
+starts the wait again. For moving tags like `latest`, the age counts from when DockerUC saw the tag move.
+
+Pre-releases such as `1.29.0-rc.0` are not reported unless you turn on **Include pre-releases** in the image menu or
+already run one. DockerUC cannot stop `docker compose pull` from fetching a pre-release behind `latest`; use a version
+tag like `1.28.4` for images where that happens.
 
 Changes made in the image menu apply on every server that uses the image.
 

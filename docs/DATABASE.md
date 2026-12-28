@@ -51,9 +51,10 @@ arch, hostname, update state and `auto_update`.
 | --------------------------------- | ----------------------------------------------------- |
 | `digest`, `version`, `created_at` | What the tag points at now                            |
 | `newest_tag`                      | Newer version tag allowed by the policy               |
+| `digest_since`, `newest_since`    | When they came out, for the minimum age               |
 | `checked_at`, `error`, `failures` | Last check                                            |
-| `policy`                          | Overrides the default from the settings               |
-| `ignored`, `skipped_target`       |                                                       |
+| `policy`, `min_age_days`          | Override the defaults from the settings               |
+| `ignored`, `prereleases`, `skipped_target` |                                              |
 
 **`registries`** sign-ins for private registries, with *encrypted* `password_enc`.
 
