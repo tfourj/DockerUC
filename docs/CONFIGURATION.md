@@ -184,6 +184,8 @@ DockerUC can save a Compose project to an S3 storage before it updates one of it
 3. Turn on **Back up before updates** under **Edit** in the server menu. **Back up first** in the image menu overrides
    it for one service.
 
+The dots in **Servers** show whether updates and backups are allowed on a machine.
+
 If the backup fails, nothing is updated. **Back up now** in **Backups** makes one by hand.
 
 By default containers keep running during a backup. Files are then copied while they change, and a database may not
@@ -194,11 +196,14 @@ A backup holds the Docker volumes of all containers in the project, and the vers
 `./data` are only included with **Include mounted folders**. Read-only mounts, network volumes and system paths are
 left out, and so is the compose file. **Partly saved** means something was left out, hover it to see what.
 
+**Verify** downloads a backup to DockerUC and checks that every part is there, unchanged and can be decrypted. It needs
+no agent and changes nothing. A damaged backup is also sent as **Backup or restore failed**.
+
 **Restore** downloads and checks the backup next to the current data first, which needs as much free space again. Only
 then the containers stop, the data is replaced and the earlier versions start. The newer version is not installed again
 automatically. The project must still exist on the server with the same images in its compose file.
 
-Backups are encrypted with a key made from `ENCRYPTION_SECRET` before they leave the server, so keep that secret
+Backups are encrypted with AES-256-GCM and a key made from `ENCRYPTION_SECRET` for each one before they leave the server, so keep that secret
 somewhere else too. Agents only get temporary links, never the storage credentials. DockerUC does not back up itself;
 save its `/data` volume another way. Older backups made before updates are deleted, those made by hand stay.
 
