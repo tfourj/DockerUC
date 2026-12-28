@@ -1,3 +1,4 @@
+import type { BackupImage, BackupMode, BackupSource, BackupStatus } from "@shared/backups";
 import type { ChannelType } from "@shared/channels";
 import type { EventType, Severity } from "@shared/events";
 import type { ImageStatus, TagPolicy, UpdateLevel } from "@shared/images";
@@ -21,6 +22,8 @@ export type Agent = {
   updateAvailable: boolean;
   /** Container updates were allowed on the machine. */
   canUpdate: boolean;
+  /** Backups were allowed on the machine. */
+  canBackup: boolean;
   keyFingerprint: string;
 };
 
@@ -38,6 +41,9 @@ export type ServerItem = {
   excludedContainers: string[];
   /** Newer builds are installed automatically, unless a service overrides it. */
   autoUpdate: boolean;
+  /** Whether a project is backed up before an update, unless a service overrides it. */
+  backupMode: BackupMode;
+  backupFolders: boolean;
   createdAt: string;
   agent: Agent | null;
   counts: { projects: number; services: number; updates: number; errors: number };
@@ -50,6 +56,8 @@ export type Enrollment = InstallMethods & {
   uninstallCommand: string;
   /** The same with container updates allowed. */
   withUpdates: InstallMethods;
+  withBackups: InstallMethods;
+  withBoth: InstallMethods;
 };
 
 export type ImageItem = {
@@ -94,6 +102,13 @@ export type ImageItem = {
   auto: boolean;
   /** Null uses the server's setting. */
   autoUpdate: boolean | null;
+  /** The agent may start and stop containers. */
+  canControl: boolean;
+  canBackup: boolean;
+  /** Null uses the server's setting. */
+  backupMode: BackupMode | null;
+  /** Set while its project is backed up or restored. */
+  busy: "running" | "restoring" | null;
   updating: boolean;
   updateError: string | null;
 };
@@ -101,6 +116,38 @@ export type ImageItem = {
 export type CheckProgress = { running: boolean; total: number; done: number };
 
 export type ImagesResponse = { images: ImageItem[]; check: CheckProgress };
+
+export type Backup = {
+  id: string;
+  /** Null once the server was removed. */
+  serverId: string | null;
+  serverName: string;
+  project: string;
+  service: string;
+  status: BackupStatus;
+  chunks: number;
+  size: number;
+  stop: boolean;
+  sources: BackupSource[];
+  skipped: string[];
+  images: BackupImage[];
+  update: { service: string; image: string; digest: string } | null;
+  error: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+  restoredAt: string | null;
+  restoreError: string | null;
+};
+
+export type BackupStorage = {
+  endpoint: string;
+  region: string;
+  bucket: string;
+  accessKeyId: string;
+  keep: number;
+};
+
+export type BackupsResponse = { backups: Backup[]; storage: BackupStorage | null };
 
 export type Registry = {
   id: string;

@@ -51,13 +51,15 @@ function statusDetail(image: ImageItem): string | null {
 }
 
 function StatusBadge({ image }: { image: ImageItem }) {
+  if (image.busy === "restoring") return <ToneBadge tone="info">Restoring</ToneBadge>;
+  if (image.busy) return <ToneBadge tone="info">Backing up</ToneBadge>;
   if (image.updating) return <ToneBadge tone="info">Updating</ToneBadge>;
   if (image.updateError) return <ToneBadge tone="error">Update failed</ToneBadge>;
   return <ToneBadge tone={STATUS_TONES[image.status]}>{STATUS_LABELS[image.status]}</ToneBadge>;
 }
 
 function StatusCell({ image }: { image: ImageItem }) {
-  const detail = image.updating ? null : (image.updateError ?? statusDetail(image));
+  const detail = image.updating || image.busy ? null : (image.updateError ?? statusDetail(image));
   const badge = <StatusBadge image={image} />;
   if (!detail) return badge;
   return (
@@ -92,7 +94,7 @@ function ImageRow({ image }: { image: ImageItem }) {
             <span className="text-muted-foreground font-mono text-xs sm:hidden">{image.current} →</span>
           )}
           <LatestVersion image={image} />
-          {(image.status !== "update" || image.updating || image.updateError) && (
+          {(image.status !== "update" || image.updating || image.busy || image.updateError) && (
             <span className="sm:hidden">
               <StatusCell image={image} />
             </span>

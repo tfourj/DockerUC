@@ -4,6 +4,7 @@ import { Navigate, Route, Routes, useLocation } from "react-router";
 import { Loader2 } from "lucide-react";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { authClient } from "@/lib/auth-client";
+import { BackupsPage } from "@/pages/BackupsPage";
 import { ChannelsPage } from "@/pages/ChannelsPage";
 import { DashboardPage } from "@/pages/DashboardPage";
 import { EventsPage } from "@/pages/EventsPage";
@@ -51,6 +52,7 @@ export function App() {
         <Route index element={<DashboardPage />} />
         <Route path="servers" element={<ServersPage />} />
         <Route path="images" element={<ImagesPage />} />
+        <Route path="backups" element={<BackupsPage />} />
         <Route path="events" element={<EventsPage />} />
         <Route path="channels" element={<ChannelsPage />} />
         <Route path="logs" element={<LogsPage />} />

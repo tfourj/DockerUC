@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Eye, EyeOff, RefreshCw } from "lucide-react";
+import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { DEFAULT_TEMPLATE, EVENT_LABELS, EVENT_TYPES, TEMPLATE_VARIABLES, type EventType } from "@shared/events";
 import { MAX_AGE_DAYS, TAG_POLICIES, TAG_POLICY_LABELS, type TagPolicy } from "@shared/images";
@@ -28,6 +29,7 @@ import { authClient } from "@/lib/auth-client";
 import { formatDateTime } from "@/lib/format";
 import { useAction } from "@/lib/mutations";
 import type { AppSettings, SystemInfo } from "@/lib/types";
+import { BackupsTab } from "./BackupsTab";
 import { RegistriesTab } from "./RegistriesTab";
 import { SecurityTab } from "./SecurityTab";
 
@@ -369,6 +371,7 @@ function AccountTab() {
 }
 
 export function SettingsPage() {
+  const [params] = useSearchParams();
   const { data } = useQuery({ queryKey: ["settings"], queryFn: () => api.get<SettingsResponse>("/settings") });
   const save = useAction((patch: Partial<AppSettings>) => api.patch<SettingsResponse>("/settings", patch), {
     invalidate: [["settings"], ["images"], ["overview"]],
@@ -377,10 +380,11 @@ export function SettingsPage() {
   const onSave = (patch: Partial<AppSettings>) => save.mutateAsync(patch);
 
   return (
-    <Tabs defaultValue="general">
+    <Tabs defaultValue={params.get("tab") ?? "general"}>
       <TabsList className="mb-2">
         <TabsTrigger value="general">General</TabsTrigger>
         <TabsTrigger value="registries">Registries</TabsTrigger>
+        <TabsTrigger value="backups">Backups</TabsTrigger>
         <TabsTrigger value="templates">Templates</TabsTrigger>
         <TabsTrigger value="account">Account</TabsTrigger>
         <TabsTrigger value="security">Security</TabsTrigger>
@@ -397,6 +401,9 @@ export function SettingsPage() {
       )}
       <TabsContent value="registries">
         <RegistriesTab />
+      </TabsContent>
+      <TabsContent value="backups">
+        <BackupsTab />
       </TabsContent>
       <TabsContent value="account">
         <AccountTab />

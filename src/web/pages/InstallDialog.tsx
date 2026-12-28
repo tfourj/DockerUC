@@ -18,9 +18,11 @@ export function InstallDialog({ server, onClose }: { server: ServerItem | null; 
   const enroll = useAction((id: string) => api.post<Enrollment>(`/servers/${id}/enroll`));
   const { mutate, reset } = enroll;
   const [allowUpdates, setAllowUpdates] = useState(false);
+  const [allowBackups, setAllowBackups] = useState(false);
   useEffect(() => {
     reset();
     setAllowUpdates(server?.agent?.canUpdate ?? server?.autoUpdate ?? false);
+    setAllowBackups(server?.agent?.canBackup ?? false);
     if (serverId) mutate(serverId);
   }, [serverId, mutate, reset]);
 
@@ -34,7 +36,8 @@ export function InstallDialog({ server, onClose }: { server: ServerItem | null; 
   // Reinstalling keeps the old agent listed until the new one paired, so its id tells them apart.
   const connected = !!agent?.connected && agent.id !== server?.agent?.id;
   const install = enroll.data;
-  const methods = allowUpdates ? install?.withUpdates : install;
+  const withUpdates = allowBackups ? install?.withBoth : install?.withUpdates;
+  const methods = allowUpdates ? withUpdates : allowBackups ? install?.withBackups : install;
 
   return (
     <Dialog open={!!server} onOpenChange={(open) => !open && onClose()}>
@@ -60,9 +63,17 @@ export function InstallDialog({ server, onClose }: { server: ServerItem | null; 
           </Tabs>
         )}
         {install && (
-          <SwitchRow label="Allow container updates" help="Lets DockerUC install newer builds on this server">
-            <Switch checked={allowUpdates} onCheckedChange={setAllowUpdates} />
-          </SwitchRow>
+          <>
+            <SwitchRow
+              label="Allow container updates"
+              help="Lets DockerUC install newer builds, and start and stop containers on this server"
+            >
+              <Switch checked={allowUpdates} onCheckedChange={setAllowUpdates} />
+            </SwitchRow>
+            <SwitchRow label="Allow backups" help="Lets DockerUC copy and restore the data of containers">
+              <Switch checked={allowBackups} onCheckedChange={setAllowBackups} />
+            </SwitchRow>
+          </>
         )}
         <DialogFooter className="items-center gap-3 sm:justify-between">
           {connected ? (

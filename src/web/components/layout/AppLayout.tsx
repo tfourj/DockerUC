@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { NavLink, Outlet, useNavigate } from "react-router";
 import {
   Activity,
+  Archive,
   Bell,
   Boxes,
   LayoutDashboard,
@@ -41,6 +42,7 @@ const NAV = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
   { to: "/servers", label: "Servers", icon: Server },
   { to: "/images", label: "Images", icon: Boxes },
+  { to: "/backups", label: "Backups", icon: Archive },
   { to: "/events", label: "Events", icon: Activity },
   { to: "/channels", label: "Channels", icon: Bell },
   { to: "/logs", label: "Logs", icon: ScrollText },

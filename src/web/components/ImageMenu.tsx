@@ -1,4 +1,6 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
+  Archive,
   BellOff,
   CircleArrowUp,
   Clock,
@@ -6,11 +8,16 @@ import {
   ExternalLink,
   EyeOff,
   MoreHorizontal,
+  Play,
   RefreshCw,
   Repeat,
+  RotateCw,
   SkipForward,
+  Square,
   Tag,
 } from "lucide-react";
+import { toast } from "sonner";
+import { BACKUP_MODE_LABELS, BACKUP_MODES, type BackupMode } from "@shared/backups";
 import { imagePattern } from "@shared/exclude";
 import { TAG_POLICIES, TAG_POLICY_LABELS, parseTag, type TagPolicy } from "@shared/images";
 import { Button } from "@/components/ui/button";
@@ -88,7 +95,50 @@ function LinkItem({ href, icon: Icon, label }: { href: string; icon: typeof Tag;
   );
 }
 
-/** Actions for an image. Except for updating and excluding, they apply on every server that uses it. */
+const CONTROL_DONE = { start: "Started", stop: "Stopped", restart: "Restarted" };
+type ControlAction = keyof typeof CONTROL_DONE;
+
+/** Starts, stops or restarts the containers of a service. */
+function ControlItems({ image }: { image: ImageItem }) {
+  const control = useMutation({
+    mutationFn: (action: ControlAction) => api.post(`/images/${image.id}/control`, { action }),
+  });
+  const queryClient = useQueryClient();
+  const run = (action: ControlAction) => {
+    const work = control.mutateAsync(action);
+    // The menu is closed by then, so the message has to show that something happens.
+    toast.promise(work, {
+      loading: `${{ start: "Starting", stop: "Stopping", restart: "Restarting" }[action]} ${image.service}`,
+      success: `${CONTROL_DONE[action]} ${image.service} on ${image.serverName}`,
+      error: (error) => (error instanceof Error ? error.message : String(error)),
+      finally: () => void queryClient.invalidateQueries({ queryKey: ["images"] }),
+    });
+  };
+  const stopped = ["exited", "created", "dead"].includes(image.state);
+  const disabled = image.updating || image.busy === "restoring" || control.isPending;
+  if (stopped) {
+    return (
+      <DropdownMenuItem onClick={() => run("start")} disabled={disabled}>
+        <Play />
+        Start
+      </DropdownMenuItem>
+    );
+  }
+  return (
+    <>
+      <DropdownMenuItem onClick={() => run("restart")} disabled={disabled}>
+        <RotateCw />
+        Restart
+      </DropdownMenuItem>
+      <DropdownMenuItem onClick={() => run("stop")} disabled={disabled}>
+        <Square />
+        Stop
+      </DropdownMenuItem>
+    </>
+  );
+}
+
+/** Actions for an image. Except for those on its containers and excluding, they apply on every server that uses it. */
 export function ImageMenu({ image }: { image: ImageItem }) {
   const key = image.imageKey;
   const invalidate = [["images"], ["servers"], ["overview"]];
@@ -102,6 +152,9 @@ export function ImageMenu({ image }: { image: ImageItem }) {
     (enabled: boolean | null) => api.patch(`/images/${image.id}/auto-update`, { enabled }),
     { invalidate },
   );
+  const backupMode = useAction((mode: BackupMode | null) => api.patch(`/images/${image.id}/backup-mode`, { mode }), {
+    invalidate,
+  });
   // The update shown is another tag, while DockerUC installs the new build of the one in use.
   const newerTag = image.status === "update" && image.level !== "rebuild";
   const hasLinks = image.registryUrl || image.sourceUrl;
@@ -119,11 +172,13 @@ export function ImageMenu({ image }: { image: ImageItem }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
         {image.build && (
-          <DropdownMenuItem onClick={() => update.mutate(undefined)} disabled={image.updating}>
+          <DropdownMenuItem onClick={() => update.mutate(undefined)} disabled={image.updating || !!image.busy}>
             <CircleArrowUp />
             {newerTag ? `Install new build of ${image.tag}` : "Update now"}
           </DropdownMenuItem>
         )}
+        {image.canControl && <ControlItems image={image} />}
+        {(image.build || image.canControl) && <DropdownMenuSeparator />}
         {key && image.canUpdate && (
           <>
             <ChoiceMenu
@@ -133,6 +188,15 @@ export function ImageMenu({ image }: { image: ImageItem }) {
               options={[["on", "On"], ["off", "Off"]]}
               onChange={(value) => autoUpdate.mutate(value === null ? null : value === "on")}
             />
+            {(image.canBackup || image.backupMode) && (
+              <ChoiceMenu
+                icon={Archive}
+                label="Back up first"
+                value={image.backupMode}
+                options={BACKUP_MODES.map((mode) => [mode, BACKUP_MODE_LABELS[mode]])}
+                onChange={(mode) => backupMode.mutate(mode as BackupMode | null)}
+              />
+            )}
             <DropdownMenuSeparator />
           </>
         )}

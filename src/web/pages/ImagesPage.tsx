@@ -45,7 +45,7 @@ export function ImagesPage() {
     queryKey: ["images"],
     queryFn: () => api.get<ImagesResponse>("/images"),
     refetchInterval: ({ state: { data } }) => {
-      const busy = data?.check.running || data?.images.some((image) => image.updating);
+      const busy = data?.check.running || data?.images.some((image) => image.updating || image.busy);
       return busy ? 1_500 : 15_000;
     },
   });

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { COOLIFY_EXCLUSIONS } from "@shared/exclude";
 import { Field, SwitchRow } from "@/components/common";
+import { BackupSwitches } from "@/components/BackupSwitches";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -22,6 +23,14 @@ function autoUpdateHelp(server?: ServerItem): string {
   return 'Set DOCKERUC_ALLOW_UPDATES: "true" in the agent\'s compose file first';
 }
 
+/** Likewise for backups. */
+function backupHelp(server?: ServerItem): string {
+  const agent = server?.agent;
+  if (!agent || agent.canBackup) return "Saves the whole Compose project. If that fails, nothing is updated";
+  if (agent.mode === "binary") return "Run on the server first: dockeruc-agent allow-backups on";
+  return 'Set DOCKERUC_ALLOW_BACKUPS: "true" in the agent\'s compose file first';
+}
+
 /** Create or edit a server. Creating one opens the agent install dialog afterwards. */
 export function ServerDialog({
   open,
@@ -39,8 +48,14 @@ export function ServerDialog({
   const [excludedImages, setExcludedImages] = useState("");
   const [excludedContainers, setExcludedContainers] = useState("");
   const [autoUpdate, setAutoUpdate] = useState(false);
+  const [backup, setBackup] = useState(false);
+  const [stop, setStop] = useState(false);
+  const [folders, setFolders] = useState(false);
   useOnOpen(open, () => {
     setAutoUpdate(server?.autoUpdate ?? false);
+    setBackup((server?.backupMode ?? "off") !== "off");
+    setStop(server?.backupMode === "stop");
+    setFolders(server?.backupFolders ?? false);
     setExcludedImages(server?.excludedImages.join("\n") ?? "");
     setExcludedContainers(server?.excludedContainers.join("\n") ?? "");
     setName(server?.name ?? "");
@@ -58,6 +73,8 @@ export function ServerDialog({
         name,
         description: description.trim() || null,
         autoUpdate,
+        backupMode: backup ? (stop ? "stop" : "live") : "off",
+        backupFolders: folders,
         excludedImages: toLines(excludedImages),
         excludedContainers: toLines(excludedContainers),
       };
@@ -104,6 +121,10 @@ export function ServerDialog({
           <SwitchRow label="Update containers automatically" help={autoUpdateHelp(server)}>
             <Switch checked={autoUpdate} onCheckedChange={setAutoUpdate} />
           </SwitchRow>
+          <SwitchRow label="Back up before updates" help={backupHelp(server)}>
+            <Switch checked={backup} onCheckedChange={setBackup} />
+          </SwitchRow>
+          {backup && <BackupSwitches stop={stop} onStop={setStop} folders={folders} onFolders={setFolders} />}
           <Field
             label="Exclude containers"
             htmlFor="server-excluded-containers"

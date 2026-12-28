@@ -1,0 +1,29 @@
+import { SwitchRow } from "@/components/common";
+import { Switch } from "@/components/ui/switch";
+
+/** How a project is backed up. */
+export function BackupSwitches({
+  stop,
+  onStop,
+  folders,
+  onFolders,
+}: {
+  stop: boolean;
+  onStop: (stop: boolean) => void;
+  folders: boolean;
+  onFolders: (folders: boolean) => void;
+}) {
+  return (
+    <>
+      <SwitchRow
+        label="Stop containers during the backup"
+        help="Off keeps them running, but a database copied while it writes may not start after a restore"
+      >
+        <Switch checked={stop} onCheckedChange={onStop} />
+      </SwitchRow>
+      <SwitchRow label="Include mounted folders" help="Otherwise only Docker volumes are saved, not paths like ./data">
+        <Switch checked={folders} onCheckedChange={onFolders} />
+      </SwitchRow>
+    </>
+  );
+}
