@@ -1,0 +1,132 @@
+import { Fragment } from "react";
+import { Layers } from "lucide-react";
+import { shortDigest } from "@shared/images";
+import { ToneBadge } from "@/components/common";
+import { ImageMenu } from "@/components/ImageMenu";
+import { Badge } from "@/components/ui/badge";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { formatDateTime, timeAgo } from "@/lib/format";
+import { latestLabel, LEVEL_LABELS, STATUS_LABELS, STATUS_TONES } from "@/lib/images";
+import type { ImageItem } from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+function CurrentVersion({ image }: { image: ImageItem }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="font-mono text-xs">{image.current ?? "-"}</span>
+      </TooltipTrigger>
+      <TooltipContent>
+        <p>{image.digests[0] ? `Digest ${shortDigest(image.digests[0])}` : "No registry digest"}</p>
+        {image.imageCreatedAt && <p>Built {formatDateTime(image.imageCreatedAt)}</p>}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+function LatestVersion({ image }: { image: ImageItem }) {
+  const hasUpdate = image.status === "update" || image.status === "skipped";
+  if (!hasUpdate) return <span className="text-muted-foreground font-mono text-xs">{image.latest ?? "-"}</span>;
+  // The registry's digest and build date belong to the followed tag, not to a newer one.
+  const built = image.level === "rebuild" ? image.latestCreatedAt : null;
+  return (
+    <span className="flex flex-wrap items-center gap-1.5" title={built ? `Built ${formatDateTime(built)}` : undefined}>
+      <span className="font-mono text-xs font-semibold">{latestLabel(image)}</span>
+      {image.level && (
+        <Badge variant="outline" className={cn(image.level === "major" && "border-warning/40 text-warning")}>
+          {LEVEL_LABELS[image.level]}
+        </Badge>
+      )}
+    </span>
+  );
+}
+
+function StatusCell({ image }: { image: ImageItem }) {
+  const detail = image.checkError ?? (image.checkedAt ? `Checked ${timeAgo(image.checkedAt)}` : null);
+  const badge = <ToneBadge tone={STATUS_TONES[image.status]}>{STATUS_LABELS[image.status]}</ToneBadge>;
+  if (!detail) return badge;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span>{badge}</span>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-xs">{detail}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function ImageRow({ image }: { image: ImageItem }) {
+  return (
+    <TableRow>
+      <TableCell className="pl-6">
+        <div className="flex flex-wrap items-center gap-2 font-medium">
+          {image.service}
+          {image.replicas > 1 && <span className="text-muted-foreground text-xs">×{image.replicas}</span>}
+          {image.state !== "running" && <Badge variant="secondary">{image.state}</Badge>}
+        </div>
+        <p className="text-muted-foreground mt-0.5 truncate font-mono text-xs" title={image.image}>
+          {image.image}
+        </p>
+      </TableCell>
+      <TableCell className="hidden sm:table-cell">
+        <CurrentVersion image={image} />
+      </TableCell>
+      <TableCell className="whitespace-normal">
+        <div className="grid justify-items-start gap-1">
+          {image.status === "update" && (
+            <span className="text-muted-foreground font-mono text-xs sm:hidden">{image.current} →</span>
+          )}
+          <LatestVersion image={image} />
+          {image.status !== "update" && (
+            <span className="sm:hidden">
+              <StatusCell image={image} />
+            </span>
+          )}
+        </div>
+      </TableCell>
+      <TableCell className="hidden sm:table-cell">
+        <StatusCell image={image} />
+      </TableCell>
+      <TableCell className="pr-2 text-right">
+        <ImageMenu image={image} />
+      </TableCell>
+    </TableRow>
+  );
+}
+
+/** Services of one server under their Compose project. */
+export function ImageTable({ images }: { images: ImageItem[] }) {
+  const hasProjects = images.some((image) => image.project);
+  return (
+    <Table className="table-fixed">
+      <TableHeader>
+        <TableRow>
+          <TableHead className="pl-6">Service</TableHead>
+          <TableHead className="hidden w-[17%] sm:table-cell">Current</TableHead>
+          <TableHead className="w-2/5 sm:w-[22%]">Latest</TableHead>
+          <TableHead className="hidden w-32 sm:table-cell">Status</TableHead>
+          <TableHead className="w-12" />
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {images.map((image, i) => (
+          <Fragment key={image.id}>
+            {hasProjects && image.project !== images[i - 1]?.project && (
+              <TableRow className="bg-muted/40 hover:bg-muted/40">
+                <TableCell colSpan={3} className="text-muted-foreground py-1.5 pl-6 text-xs font-medium">
+                  <span className="flex items-center gap-1.5">
+                    <Layers className="size-3.5" />
+                    {image.project || "Without Compose"}
+                  </span>
+                </TableCell>
+                <TableCell colSpan={2} className="hidden sm:table-cell" />
+              </TableRow>
+            )}
+            <ImageRow image={image} />
+          </Fragment>
+        ))}
+      </TableBody>
+    </Table>
+  );
+}
