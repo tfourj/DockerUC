@@ -214,13 +214,18 @@ each.
 **Preview** shows a template filled in with an example event. A line whose variables are all empty for an event is
 left out. Channels can be limited to some servers.
 
-Each update is sent once. Updates found together on a server share one message; turn off **One notification per
-server** in **Settings → General** to get one for each image.
+Each update is sent once, also after a restart or when a service was gone for a while. New updates wait until none was
+found for 5 minutes, 15 at most, and are then sent as one message for all servers. Those installed meanwhile are left
+out. Turn off **Group updates in one notification** in **Settings → General** to get one for each image.
+
+The same update installed on several servers, and agents that connect, disconnect or update together, also share one
+message.
 
 A failed image check is repeated after 15 minutes, 1 hour and 3 hours. Only after 4 failures in a row (**Failed checks
 before alert** in **Settings → General**) it is shown as failed and sent, as one message for all images affected.
 Until then the last known state stays. Agents likewise report Docker as unreachable after 2 minutes, and are reported
-as disconnected after 90 seconds.
+as disconnected after 90 seconds, or 5 minutes after DockerUC started. **Agent connected** is only sent for an agent
+that was reported as disconnected.
 
 Failed deliveries are retried up to 6 times. Each attempt is shown in **Events**, where you can also retry by hand.
 
