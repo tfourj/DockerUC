@@ -25,6 +25,8 @@ const (
 	kindFolder = "folder"
 	// sourcesFile is the first file of a backup and lists what follows.
 	sourcesFile = "sources.json"
+	// filesFile follows it and holds the compose files. Keep in sync with src/server/backups/files.ts.
+	filesFile = "compose.json"
 )
 
 // Source is a volume, or a folder of the machine that is mounted into a container.
@@ -54,6 +56,8 @@ type BackupReport struct {
 	Sources []Source `json:"sources"`
 	// Skipped are mounts that hold data but were left out.
 	Skipped []string `json:"skipped"`
+	// Files are the paths of the compose files and .env files in it.
+	Files []string `json:"files"`
 }
 
 // systemPaths are never backed up or replaced, also when a container mounts them.
@@ -268,14 +272,25 @@ func (c *Client) Backup(ctx context.Context, opts BackupOptions, open openWriter
 	if err != nil {
 		return BackupReport{}, err
 	}
+	files, missing := c.projectFiles(ctx, inside)
 	// The agent holds nothing but its pairing.
 	inside = slices.DeleteFunc(inside, func(d details) bool { return d.ID == selfID })
-	if slices.ContainsFunc(inside, c.isServer) {
-		return BackupReport{Sources: []Source{}, Skipped: []string{"DockerUC itself"}}, nil
+	report := BackupReport{Sources: []Source{}, Skipped: []string{"data of DockerUC itself"}}
+	if !slices.ContainsFunc(inside, c.isServer) {
+		if report, err = c.sourcesOf(ctx, inside, opts.Folders); err != nil {
+			return report, err
+		}
 	}
-	report, err := c.sourcesOf(ctx, inside, opts.Folders)
-	if err != nil || len(report.Sources) == 0 {
-		return report, err
+	report.Skipped = append(report.Skipped, missing...)
+	report.Files = []string{}
+	for _, file := range files {
+		report.Files = append(report.Files, file.Path)
+	}
+	if len(report.Sources) == 0 {
+		if len(files) == 0 {
+			return report, nil
+		}
+		return report, c.writeBackup(ctx, "", report.Sources, files, open)
 	}
 	helper, err := c.createHelper(ctx, inside[0].Image, report.Sources, "")
 	if err != nil {
@@ -294,13 +309,14 @@ func (c *Client) Backup(ctx context.Context, opts BackupOptions, open openWriter
 		if err != nil {
 			return report, err
 		}
-		err = c.writeBackup(ctx, helper, report.Sources, open)
+		err = c.writeBackup(ctx, helper, report.Sources, files, open)
 		return report, errors.Join(err, start())
 	}
-	return report, c.writeBackup(ctx, helper, report.Sources, open)
+	return report, c.writeBackup(ctx, helper, report.Sources, files, open)
 }
 
-func (c *Client) writeBackup(ctx context.Context, helper string, sources []Source, open openWriter) error {
+func (c *Client) writeBackup(ctx context.Context, helper string, sources []Source, files []File,
+	open openWriter) error {
 	out, err := open()
 	if err != nil {
 		return err
@@ -310,15 +326,13 @@ func (c *Client) writeBackup(ctx context.Context, helper string, sources []Sourc
 		return err
 	}
 	w := tar.NewWriter(zip)
-	index, err := json.Marshal(sources)
-	if err != nil {
+	if err := writeJSON(w, sourcesFile, sources); err != nil {
 		return err
 	}
-	if err := w.WriteHeader(&tar.Header{Name: sourcesFile, Mode: 0o600, Size: int64(len(index))}); err != nil {
-		return err
-	}
-	if _, err := w.Write(index); err != nil {
-		return err
+	if len(files) > 0 {
+		if err := writeJSON(w, filesFile, files); err != nil {
+			return err
+		}
 	}
 	for i, source := range sources {
 		if err := c.readSource(ctx, helper, i, source, w); err != nil {
@@ -332,6 +346,18 @@ func (c *Client) writeBackup(ctx context.Context, helper string, sources []Sourc
 		return err
 	}
 	return out.Close()
+}
+
+func writeJSON(w *tar.Writer, name string, value any) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	if err := w.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(data))}); err != nil {
+		return err
+	}
+	_, err = w.Write(data)
+	return err
 }
 
 // readSource copies a volume from Docker's archive. Its files are named after the mount point, which is the index.
@@ -580,6 +606,9 @@ func (c *Client) imageChanges(ctx context.Context, scope Scope, inside, others [
 // nothing is missing.
 func (c *Client) stage(ctx context.Context, helper string, r *tar.Reader, zip, in io.Reader, count int) error {
 	header, err := r.Next()
+	if err == nil && header.Name == filesFile {
+		header, err = r.Next()
+	}
 	for i := range count {
 		prefix := strconv.Itoa(i) + "/"
 		unpackErr := c.unpack(ctx, helper, helperRoot+"/"+strconv.Itoa(i), func(w *tar.Writer) error {

@@ -172,7 +172,7 @@ func (c *Client) readFile(ctx context.Context, container, name string) (*tar.Hea
 	query := url.Values{"path": {name}}
 	resp, err := c.request(ctx, http.MethodGet, "/containers/"+url.PathEscape(container)+"/archive?"+query.Encode(), nil)
 	if errors.Is(err, errNotFound) {
-		return nil, nil, errors.New("the file does not exist on this machine")
+		return nil, nil, errNoFile
 	}
 	if err != nil {
 		return nil, nil, err

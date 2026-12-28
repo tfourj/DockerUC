@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +48,7 @@ func TestLiveBackup(t *testing.T) {
 	}
 	l.write(t, "folder/f", "one")
 	file := l.write(t, "compose.yml", liveBackupCompose)
+	env := l.write(t, ".env", "SECRET=x\n")
 	run(t, "compose", "-p", "duc-live", "-f", file, "up", "-d", "--wait", "--quiet-pull")
 	// Compose does not know it as anonymous any more once the container was replaced.
 	anonymous := run(t, "inspect", "--format",
@@ -85,6 +87,9 @@ func TestLiveBackup(t *testing.T) {
 		// The volume for /anonymous of the image is included.
 		if len(report.Sources) != want+1 || len(report.Skipped) != 3-want {
 			t.Errorf("got %+v", report)
+		}
+		if !slices.Equal(report.Files, []string{file, env}) {
+			t.Errorf("got files %v", report.Files)
 		}
 		return out
 	}

@@ -94,7 +94,9 @@ func (b *backups) backup(ctx context.Context, payload json.RawMessage) (core.Rep
 		log.Printf("could not back up %s: %v", command.Project+command.Service, err)
 		return core.Reply{}, err
 	}
-	result := map[string]any{"sources": report.Sources, "skipped": report.Skipped, "chunks": 0, "size": 0}
+	result := map[string]any{
+		"sources": report.Sources, "skipped": report.Skipped, "files": report.Files, "chunks": 0, "size": 0,
+	}
 	if writer != nil {
 		result["chunks"], result["size"] = writer.Chunks, writer.Bytes
 	}
