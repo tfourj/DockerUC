@@ -29,6 +29,12 @@ type EventSpec = {
 
 const EVENTS: Record<EventType, EventSpec> = {
   update_available: { icon: "🆕", summary: "Updates on {server}", key: ["updates"], more: ["image", "time"] },
+  version_available: {
+    icon: "💡",
+    summary: "Suggestions on {server}",
+    key: ["updates"],
+    more: ["image", "time"],
+  },
   image_updated: {
     icon: "✅",
     summary: "{service} went from {current} to {latest}",
@@ -63,6 +69,7 @@ const EVENTS: Record<EventType, EventSpec> = {
 /** A short title and one line for the simplified presets. Changes read as `from → to`. */
 const SIMPLE: Record<EventType, { title: string; line: string }> = {
   update_available: { title: "Updates {server}", line: "{updates}" },
+  version_available: { title: "Suggestions {server}", line: "{updates}" },
   image_updated: { title: "Updated {service}", line: "{server}: {current} → {latest}" },
   container_update_failed: { title: "Update failed", line: "{server} {service}: {error}" },
   backup_failed: { title: "Backup problem", line: "{server} {project}: {error}" },

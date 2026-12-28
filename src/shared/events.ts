@@ -1,6 +1,7 @@
 /** Event types shared by the server and the web UI. */
 export const EVENT_TYPES = [
   "update_available",
+  "version_available",
   "image_updated",
   "container_update_failed",
   "backup_failed",
@@ -21,6 +22,7 @@ export type EventType = (typeof EVENT_TYPES)[number];
 
 export const EVENT_LABELS: Record<EventType, string> = {
   update_available: "Update available",
+  version_available: "Version suggestion",
   image_updated: "Image updated",
   container_update_failed: "Container update failed",
   backup_failed: "Backup or restore failed",
@@ -41,6 +43,7 @@ export type Severity = "info" | "success" | "warning" | "error";
 
 export const DEFAULT_EVENT_SEVERITY: Record<EventType, Severity> = {
   update_available: "info",
+  version_available: "info",
   image_updated: "success",
   container_update_failed: "error",
   backup_failed: "error",
@@ -60,6 +63,7 @@ export const DEFAULT_EVENT_SEVERITY: Record<EventType, Severity> = {
 /** Events a new channel subscribes to by default. Noisy connection events and sign-ins are opt-in. */
 export const DEFAULT_CHANNEL_EVENTS: EventType[] = [
   "update_available",
+  "version_available",
   "container_update_failed",
   "backup_failed",
   "image_check_failed",

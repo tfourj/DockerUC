@@ -78,6 +78,13 @@
       "when": 1798496478614,
       "tag": "0010_backup_files",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1798501473251,
+      "tag": "0011_version_suggestions",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,7 @@
 import { emitEvent } from "../events";
 import { list, unique } from "../event-groups";
 import { getSettings } from "../settings";
-import { describeUpdate, type Offer } from "../../shared/images";
+import { describeUpdate, isSuggestion, type Offer } from "../../shared/images";
 import { serviceLabel } from "../../shared/names";
 import { compareNames } from "../../shared/sort";
 import { saveServiceUpdate } from "./updates";
@@ -32,6 +32,7 @@ function describe(updates: Update[], serverCount: number): string {
   return lines.join("\n");
 }
 
+/** Sends updates, or suggested versions, as one message. */
 function emitUpdates(updates: Update[]) {
   const { row, offer } = updates[0]!;
   const servers = unique(updates.map((u) => u.row.server.name));
@@ -39,14 +40,15 @@ function emitUpdates(updates: Update[]) {
   const services = unique(updates.map((u) => u.row.container.serviceName));
   const where = serverIds.length === 1 ? servers[0]! : `${serverIds.length} servers`;
   const message = describe(updates, serverIds.length);
+  const suggested = isSuggestion(offer);
   const single = updates.every((update) => change(update) === change(updates[0]!));
   emitEvent({
-    type: "update_available",
+    type: suggested ? "version_available" : "update_available",
     serverId: serverIds.length === 1 ? row.server.id : null,
     title:
       single && (updates.length === 1 || serverIds.length > 1)
-        ? `Update for ${list(services)} on ${where}`
-        : `${updates.length} updates on ${where}`,
+        ? `${suggested ? "Newer version of" : "Update for"} ${list(services)} on ${where}`
+        : `${updates.length} ${suggested ? "newer versions" : "updates"} on ${where}`,
     message,
     data: {
       server: servers.join(", "),
@@ -80,15 +82,18 @@ function unsentUpdates(): Update[] {
   );
 }
 
-/** Sends all updates that were not sent before, together or as one notification per image. */
+/** Sends what was not sent before, together or per image. Suggested versions are a message of their own. */
 export function notifyUpdates(updates = unsentUpdates()) {
   for (const [{ container, update }, found] of Map.groupBy(updates, ({ row }) => row)) {
     const notified = [...(update?.notified ?? []), ...found.map(({ offer }) => offer.target)].slice(-MAX_NOTIFIED);
     saveServiceUpdate(container, { notified });
   }
   if (!updates.length) return;
-  if (getSettings().groupUpdates) return emitUpdates(updates);
-  for (const group of Map.groupBy(updates, ({ row }) => row.container.imageKey).values()) emitUpdates(group);
+  const { groupUpdates } = getSettings();
+  const groups = Map.groupBy(updates, ({ row, offer }) => {
+    return `${isSuggestion(offer)} ${groupUpdates ? "" : row.container.imageKey}`;
+  });
+  for (const group of groups.values()) emitUpdates(group);
 }
 
 let waiting: { known: Set<string>; startedAt: number; changedAt: number } | null = null;

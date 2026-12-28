@@ -273,13 +273,32 @@ describe("image checks", () => {
     set({ digest: NEW, version: "1.29.0" });
     notifyUpdates();
     notifyUpdates();
-    const sent = eventsOf("update_available").map((event) => event.message);
-    expect(sent.sort()).toEqual(["web/nginx: 1 → 2", "web/nginx: 1.27.3 → 1.29.0"]);
+    expect(eventsOf("update_available").map((event) => event.message)).toEqual(["web/nginx: 1.27.3 → 1.29.0"]);
+    expect(eventsOf("version_available")).toMatchObject([
+      { title: "Newer version of nginx on nas", message: "web/nginx: 1 → 2" },
+    ]);
     // Once the build is installed, the major version is not sent again.
     report([item({ image: "nginx:1", digests: [NEW], imageId: NEW })]);
     notifyUpdates();
-    expect(eventsOf("update_available")).toHaveLength(2);
+    expect(eventsOf("update_available")).toHaveLength(1);
+    expect(eventsOf("version_available")).toHaveLength(1);
     expect(listImages(serverId)[0]!.status).toBe("suggestion");
+  });
+
+  test("updates and suggestions found together are two messages, also when not grouped", () => {
+    for (const groupUpdates of [true, false]) {
+      updateSettings({ groupUpdates });
+      db.delete(events).run();
+      db.delete(serviceUpdates).run();
+      report([item({ image: "nginx:1" })]);
+      const set = { checkedAt: new Date(), digest: NEW, version: "1.29.0", newestTag: "1.30", newestMajor: "2" };
+      db.update(images).set(set).where(eq(images.key, "docker.io/library/nginx:1")).run();
+      notifyUpdates();
+      notifyUpdates();
+      expect(eventsOf("update_available")).toHaveLength(1);
+      expect(eventsOf("version_available").map(({ title }) => title)).toEqual(["2 newer versions on nas"]);
+    }
+    updateSettings({ groupUpdates: true });
   });
 
   test("the wait starts when latest moves, and again when it moves once more", async () => {
