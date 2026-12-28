@@ -194,7 +194,11 @@ upload is done, before the update.
 
 A backup holds the Docker volumes of all containers in the project, and the versions they ran. Folders such as
 `./data` are only included with **Include mounted folders**. Read-only mounts, network volumes and system paths are
-left out, and so is the compose file. **Partly saved** means something was left out, hover it to see what.
+left out. **Partly saved** means something was left out, hover it to see what.
+
+The compose files and the `.env` next to them are always included, also for projects without data, which show
+**Compose only**. The paper icon shows them to copy or download. A restore does not write them back, except for the
+version of an image. This needs agent 0.3.2 or newer.
 
 **Verify** downloads a backup to DockerUC and checks that every part is there, unchanged and can be decrypted. It needs
 no agent and changes nothing. A damaged backup is also sent as **Backup or restore failed**.
@@ -203,9 +207,9 @@ no agent and changes nothing. A damaged backup is also sent as **Backup or resto
 then the containers stop, the data is replaced and the earlier versions start. The newer version is not installed again
 automatically. The project must still exist on the server with the same images in its compose file.
 
-Backups are encrypted with AES-256-GCM and a key made from `ENCRYPTION_SECRET` for each one before they leave the server, so keep that secret
-somewhere else too. Agents only get temporary links, never the storage credentials. DockerUC does not back up itself;
-save its `/data` volume another way. Older backups made before updates are deleted, those made by hand stay.
+Backups are encrypted with AES-256-GCM and a key made from `ENCRYPTION_SECRET` for each one before they leave the
+server, so keep that secret somewhere else too. Agents only get temporary links, never the storage credentials. Of
+DockerUC itself only the compose files are saved; save its `/data` volume another way. Older backups made before updates are deleted, those made by hand stay.
 
 ## Private registries
 
