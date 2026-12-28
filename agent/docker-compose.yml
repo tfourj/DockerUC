@@ -1,0 +1,15 @@
+# DockerUC shows this file with the server URL and token filled in when you add a server.
+services:
+  dockeruc-agent:
+    image: ghcr.io/tfourj/dockeruc-agent:latest
+    container_name: dockeruc-agent
+    restart: unless-stopped
+    environment:
+      DOCKERUC_SERVER: ${DOCKERUC_SERVER}
+      DOCKERUC_TOKEN: ${DOCKERUC_TOKEN}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - dockeruc-agent:/data
+
+volumes:
+  dockeruc-agent:
