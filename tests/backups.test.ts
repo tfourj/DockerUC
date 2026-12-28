@@ -139,6 +139,17 @@ describe("backups", () => {
     expect(list()[0]!.images).toContainEqual({ service: "db", image: "db:1", digest: OLD });
   });
 
+  test("a newer version also waits for the backup", () => {
+    db.update(images).set({ newestMajor: "2" }).run();
+    mode("live");
+    expect(startUpdate(row(), { tag: "2", digest: NEW })).toBeNull();
+    finish();
+    expect(agent.receive()).toMatchObject({
+      command: "update-container",
+      payload: { service: "app", image: "app:1", digest: NEW, tag: "2" },
+    });
+  });
+
   test("without a backup there is no update", async () => {
     mode("stop");
     db.update(servers).set({ autoUpdate: true }).run();

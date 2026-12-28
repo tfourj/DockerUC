@@ -45,21 +45,22 @@ arch, hostname, update state, `auto_update`, and what was allowed on the machine
 | `image`                     | As written in the Compose file                              |
 | `image_key`                 | Row in `images`, null when there is no tag to follow        |
 | `image_id`, `digests`, `version`, `source_url` | What is installed                        |
-| `notified_target`           | Update already notified, so each is sent once               |
+| `notified`                  | Updates already notified, so each is sent once              |
 
 **`service_updates`** one row per server, project and service: its own `auto_update` and `backup_mode` choice and
-the `status`, `target` digest and error of its last container update. Kept when the service is gone for a while.
+the `status`, `target` (a digest, or `tag:` and a version) and error of its last container update. Kept when the
+service is gone for a while.
 
 **`images`** what the registry offers for each `registry/repository:tag`, shared by all servers
 
 | Column                            | Notes                                                 |
 | --------------------------------- | ----------------------------------------------------- |
 | `digest`, `version`, `created_at` | What the tag points at now                            |
-| `newest_tag`                      | Newer version tag allowed by the policy               |
-| `digest_since`, `newest_since`    | When they came out, for the minimum age               |
+| `newest_tag`, `newest_major`      | Newer version tags of the same and of a later major version |
+| `digest_since`, `newest_since`, `major_since` | When they came out, for the minimum age               |
 | `checked_at`, `error`, `failures` | Last check                                            |
 | `policy`, `min_age_days`          | Override the defaults from the settings               |
-| `ignored`, `prereleases`, `skipped_target` |                                              |
+| `ignored`, `prereleases`, `skipped` | `skipped` lists the updates to leave out            |
 
 **`registries`** sign-ins for private registries, with *encrypted* `password_enc`.
 

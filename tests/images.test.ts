@@ -5,6 +5,7 @@ import {
   imageKey,
   imageVersion,
   isPrerelease,
+  newerBuild,
   newestTag,
   parseImageRef,
   parseTag,
@@ -120,10 +121,12 @@ describe("update decision", () => {
     digest: DIGEST,
     version: "1.27.3",
     newestTag: null,
+    newestMajor: null,
+    majorSince: null,
     failing: false,
     checkedAt: new Date(),
     ignored: false,
-    skippedTarget: null,
+    skipped: [],
     prereleases: false,
     digestSince: null,
     newestSince: null,
@@ -141,7 +144,7 @@ describe("update decision", () => {
   });
 
   test("a skipped update stays quiet until the next one", () => {
-    const skipped = { ...remote, newestTag: "1.29.0", skippedTarget: "tag:1.29.0" };
+    const skipped = { ...remote, newestTag: "1.29.0", skipped: ["tag:1.29.0"] };
     expect(evaluateImage(installed, skipped).status).toBe("skipped");
     expect(evaluateImage(installed, { ...skipped, newestTag: "1.29.1" }).status).toBe("update");
   });
@@ -166,6 +169,29 @@ describe("update decision", () => {
     expect(evaluateImage({ ...latest, version: "1.28.0-rc.1" }, rc).status).toBe("update");
     expect(evaluateImage({ ...latest, tag: "nightly" }, rc).status).toBe("update");
     expect(evaluateImage(latest, { ...rc, version: "1.29.0" }).status).toBe("update");
+  });
+
+  test("a new major version does not hide updates of the one in use", () => {
+    const forgejo = { image: "forgejo:15", tag: "15", digests: [DIGEST], version: "15.0.3" };
+    const major = { ...remote, newestMajor: "17" };
+    const upToDate = evaluateImage(forgejo, major);
+    expect(upToDate).toMatchObject({ status: "major", level: "major", current: "15.0.3", latest: "17" });
+    expect(newerBuild(forgejo, upToDate.offers)).toBeNull();
+
+    const rebuilt = evaluateImage(forgejo, { ...major, digest: NEWER, version: "15.0.4" });
+    expect(rebuilt).toMatchObject({ status: "update", level: "rebuild", current: "15.0.3", latest: "15.0.4" });
+    expect(rebuilt.offers.map((offer) => offer.target)).toEqual([NEWER, "tag:17"]);
+    expect(newerBuild(forgejo, rebuilt.offers)).toEqual({ digest: NEWER, latest: "15.0.4", ready: true });
+
+    expect(evaluateImage(forgejo, { ...major, skipped: ["tag:17"] }).status).toBe("skipped");
+    expect(evaluateImage(forgejo, { ...major, skipped: [NEWER], digest: NEWER }).status).toBe("major");
+    expect(evaluateImage(forgejo, { ...major, failing: true }).status).toBe("error");
+    const young = { ...major, majorSince: new Date(), minAgeDays: 1 };
+    expect(evaluateImage(forgejo, young).status).toBe("waiting");
+    expect(evaluateImage(forgejo, { ...young, digest: NEWER }).status).toBe("update");
+    const all = evaluateImage(installed, { ...major, newestTag: "1.29.0", digest: NEWER });
+    expect(all.offers.map((offer) => offer.level)).toEqual(["minor", "rebuild", "major"]);
+    expect(all).toMatchObject({ status: "update", latest: "1.29.0" });
   });
 
   test("images without anything to compare", () => {

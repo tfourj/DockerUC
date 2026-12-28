@@ -302,33 +302,48 @@ export type InstalledImage = {
 export type RemoteImage = {
   digest: string | null;
   version: string | null;
+  /** Newest version tag of the same major version, and of any later one. */
   newestTag: string | null;
+  newestMajor: string | null;
   /** Too many checks in a row failed. A single failure keeps the last known state. */
   failing: boolean;
   checkedAt: Date | string | null;
   ignored: boolean;
-  /** An update the user chose to skip. */
-  skippedTarget: string | null;
+  /** Targets of updates the user chose to skip. */
+  skipped: string[];
   /** Report pre-releases too. */
   prereleases: boolean;
-  /** Since when the tag points at `digest`, and since when `newestTag` exists. Null when not known. */
+  /** Since when the tag points at `digest`, and since when the newer tags exist. Null when not known. */
   digestSince: Date | null;
   newestSince: Date | null;
+  majorSince: Date | null;
   /** Days without a newer release before an update is reported. */
   minAgeDays: number;
 };
 
+/** waiting: not old enough yet. prerelease: the tag moved to a pre-release. */
+export type OfferStatus = "update" | "waiting" | "prerelease" | "skipped";
+
+/** Something newer than what runs: another build of the same tag, or a newer version tag. */
+export type Offer = {
+  status: OfferStatus;
+  level: UpdateLevel;
+  current: string | null;
+  latest: string | null;
+  /** Identifies the update, so it is notified and skipped once. */
+  target: string;
+  /** When a waiting update is old enough. */
+  readyAt: Date | null;
+};
+
 /**
- * update: something newer exists. waiting: it is not old enough yet. prerelease: the tag moved to a pre-release.
- * pinned: only a digest is given. local: built on the server.
+ * major: up to date, but a newer major version exists. pinned: only a digest is given. local: built on the server.
  * unknown: not checked yet. error: the registry could not be read several times in a row.
  */
 export type ImageStatus =
-  | "update"
-  | "waiting"
-  | "prerelease"
+  | OfferStatus
+  | "major"
   | "current"
-  | "skipped"
   | "ignored"
   | "pinned"
   | "local"
@@ -338,16 +353,44 @@ export type ImageStatus =
 const DAY = 86_400_000;
 export const MAX_AGE_DAYS = 90;
 
-export type Evaluation = {
+/** The offer that matters most and the resulting status. `offers` has all of them. */
+export type Evaluation = Omit<Offer, "status" | "level" | "target"> & {
   status: ImageStatus;
   level: UpdateLevel | null;
-  current: string | null;
-  latest: string | null;
-  /** Identifies the update, so it is notified and skipped once. */
   target: string | null;
-  /** When a waiting update is old enough. */
-  readyAt: Date | null;
+  offers: Offer[];
 };
+
+export const tagTarget = (tag: string) => `tag:${tag}`;
+
+/** Newer versions of the same major version come first, then a new build of the tag in use, then a new major. */
+function findOffers(installed: InstalledImage, remote: RemoteImage, now: number): Offer[] {
+  const offers: Offer[] = [];
+  const add = (offer: Omit<Offer, "status" | "readyAt">, since: Date | null) => {
+    const readyAt = since && new Date(since.getTime() + remote.minAgeDays * DAY);
+    if (remote.skipped.includes(offer.target)) offers.push({ ...offer, status: "skipped", readyAt: null });
+    else if (readyAt && readyAt.getTime() > now) offers.push({ ...offer, status: "waiting", readyAt });
+    else offers.push({ ...offer, status: "update", readyAt: null });
+  };
+  const addTag = (latest: string | null, since: Date | null) => {
+    const tag = installed.tag!;
+    if (latest) add({ level: updateLevel(tag, latest), current: tag, latest, target: tagTarget(latest) }, since);
+  };
+
+  addTag(remote.newestTag, remote.newestSince);
+  if (remote.digest && !installed.digests.includes(remote.digest)) {
+    const current = installed.version ?? installed.tag;
+    const build = { level: "rebuild", current, latest: remote.version, target: remote.digest } as const;
+    const unwanted = !remote.prereleases && expectsStable(installed.tag!) && isPrerelease(remote.version);
+    // Someone already running a pre-release gets the next one too.
+    if (unwanted && !isPrerelease(installed.version)) offers.push({ ...build, status: "prerelease", readyAt: null });
+    else add(build, remote.digestSince);
+  }
+  addTag(remote.newestMajor, remote.majorSince);
+  return offers;
+}
+
+const OFFER_ORDER: OfferStatus[] = ["update", "waiting", "prerelease", "skipped"];
 
 export function evaluateImage(
   installed: InstalledImage,
@@ -362,6 +405,7 @@ export function evaluateImage(
     latest: null,
     target: null,
     readyAt: null,
+    offers: [],
     ...extra,
   });
 
@@ -370,25 +414,17 @@ export function evaluateImage(
   if (remote?.ignored) return result("ignored");
   if (!remote?.checkedAt) return result("unknown");
 
-  const found = (extra: Partial<Evaluation>, since: Date | null) => {
-    if (extra.target === remote.skippedTarget) return result("skipped", extra);
-    const readyAt = since && new Date(since.getTime() + remote.minAgeDays * DAY);
-    if (readyAt && readyAt.getTime() > now) return result("waiting", { ...extra, readyAt });
-    return result("update", extra);
-  };
-  if (remote.newestTag) {
-    const { newestTag: latest } = remote;
-    const level = updateLevel(installed.tag, latest);
-    return found({ level, current: installed.tag, latest, target: `tag:${latest}` }, remote.newestSince);
-  }
-  if (remote.digest && !installed.digests.includes(remote.digest)) {
-    const extra = { level: "rebuild", latest: remote.version, target: remote.digest } as const;
-    const unwanted = !remote.prereleases && expectsStable(installed.tag) && isPrerelease(remote.version);
-    // Someone already running a pre-release gets the next one too.
-    if (unwanted && !isPrerelease(installed.version)) return result("prerelease", extra);
-    return found(extra, remote.digestSince);
-  }
-  if (remote.failing) return result("error");
+  const offers = findOffers(installed, remote, now);
+  const best = (among: Offer[]) =>
+    OFFER_ORDER.map((status) => among.find((offer) => offer.status === status)).find(Boolean);
+  const own = best(offers.filter((offer) => offer.level !== "major"));
+  if (own && own.status !== "skipped") return result(own.status, { ...own, offers });
+  // A newer major version must not hide that builds of the own one cannot be checked.
+  if (remote.failing) return result("error", { offers });
+  const major = offers.find((offer) => offer.level === "major");
+  if (major?.status === "update") return result("major", { ...major, status: "major", current, offers });
+  const other = best(offers);
+  if (other) return result(other.status, { ...other, offers });
   if (!remote.digest) return result("unknown");
   return result("current", { latest: remote.version ?? current });
 }
@@ -397,11 +433,11 @@ export function evaluateImage(
  * The newer build of the tag a container already uses, which can be installed without changing a compose file.
  * Not ready means it is not old enough yet. Null when there is none, or the user does not want it.
  */
-export function newerBuild(installed: InstalledImage, remote: RemoteImage | null, now = Date.now()) {
-  if (!remote || installed.image.includes("@")) return null;
-  const { status, target, latest } = evaluateImage(installed, { ...remote, newestTag: null }, now);
-  if (!target || (status !== "update" && status !== "waiting")) return null;
-  return { digest: target, latest, ready: status === "update" };
+export function newerBuild(installed: InstalledImage, offers: Offer[]) {
+  const offer = offers.find(({ level }) => level === "rebuild");
+  if (!offer || installed.image.includes("@")) return null;
+  const { status, target, latest } = offer;
+  return status === "update" || status === "waiting" ? { digest: target, latest, ready: status === "update" } : null;
 }
 
 /** How an update reads in lists and messages: "1.27 → 1.29", or a new build when the version is the same. */

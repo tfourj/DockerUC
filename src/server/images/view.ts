@@ -52,10 +52,15 @@ export function serviceRows(serverId?: string) {
 
 export type ServiceRow = ReturnType<typeof serviceRows>[number];
 
-/** The build an update would install, and whether that happens by itself. */
+/** The build and versions that can be installed, and whether the build is installed by itself. */
 export function updatePlan({ container, server, image, update, agent }: ServiceRow) {
-  const build = agent?.canUpdate && container.state === "running" ? newerBuild(container, remoteOf(image)) : null;
-  return { build, auto: !!agent?.canUpdate && (update?.autoUpdate ?? server.autoUpdate) };
+  const installable = agent?.canUpdate && container.state === "running" && !container.image.includes("@");
+  const { offers } = evaluateRow(container, image);
+  const build = installable ? newerBuild(container, offers) : null;
+  // Agents that can start containers can also change the version.
+  const newer = installable && agent.canControl ? offers.filter(({ level }) => level !== "rebuild") : [];
+  const versions = newer.filter(({ status }) => status === "update" || status === "waiting").map((o) => o.latest!);
+  return { build, versions, auto: !!agent?.canUpdate && (update?.autoUpdate ?? server.autoUpdate) };
 }
 
 /** Projects that are being backed up or restored, by server. */
@@ -69,21 +74,20 @@ function busyProjects() {
 function serialize(row: ServiceRow, busy: ReturnType<typeof busyProjects>) {
   const { container, server, image, update, agent } = row;
   const plan = updatePlan(row);
-  const failed = update?.error && update.target === plan.build?.digest;
-  const { notifiedTarget, ...rest } = container;
+  const evaluation = evaluateRow(container, image);
+  const failed = update?.error && evaluation.offers.some(({ target }) => target === update.target);
+  const { notified, ...rest } = container;
   const ref = parseImageRef(container.image);
   return {
     ...rest,
     serverName: server.name,
-    ...evaluateRow(container, image),
+    ...evaluation,
     registryUrl: ref ? registryUrl(ref) : null,
-    latestDigest: image?.digest ?? null,
     latestCreatedAt: image?.createdAt ?? null,
     checkedAt: image?.checkedAt ?? null,
     checkError: image?.error ?? null,
     policy: image?.policy ?? null,
     ignored: image?.ignored ?? false,
-    skippedTarget: image?.skippedTarget ?? null,
     prereleases: image?.prereleases ?? false,
     minAgeDays: image?.minAgeDays ?? null,
     ...plan,

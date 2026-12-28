@@ -97,9 +97,9 @@ describe("update notifications", () => {
 
   test("skipped and ignored updates are not sent", () => {
     report([item()]);
-    checked({ digest: NEW, skippedTarget: NEW });
+    checked({ digest: NEW, skipped: [NEW] });
     notifyUpdates([KEY]);
-    checked({ skippedTarget: null, ignored: true });
+    checked({ skipped: [], ignored: true });
     notifyUpdates([KEY]);
     expect(eventsOf("update_available")).toEqual([]);
   });
@@ -134,6 +134,34 @@ describe("image checks", () => {
     const [row] = imageRows(["docker.io/library/nginx:1.27.3"]);
     expect((await lookUp(row!, "minor", registry(OLD))).newestTag).toBe("1.28.0");
     expect((await lookUp(row!, "digest", registry(OLD))).newestTag).toBeNull();
+  });
+
+  test("looks for a new major version on its own", async () => {
+    report([item({ image: "nginx:1.27.3" })]);
+    const [row] = imageRows(["docker.io/library/nginx:1.27.3"]);
+    const fake = { ...registry(OLD), tags: async () => ["1.27.3", "1.28.0", "2.1.0"] } as unknown as RegistryClient;
+    expect(await lookUp(row!, "major", fake)).toMatchObject({ newestTag: "1.28.0", newestMajor: "2.1.0" });
+    expect(await lookUp(row!, "minor", fake)).toMatchObject({ newestTag: "1.28.0", newestMajor: null });
+    expect(await lookUp(row!, "patch", fake)).toMatchObject({ newestTag: null, newestMajor: null });
+  });
+
+  test("each kind of update is sent once, whichever comes first", () => {
+    report([item({ image: "nginx:1" })]);
+    const key = "docker.io/library/nginx:1";
+    const set = (values: Partial<typeof images.$inferInsert>) =>
+      db.update(images).set({ checkedAt: new Date(), ...values }).where(eq(images.key, key)).run();
+    set({ digest: OLD, newestMajor: "2" });
+    notifyUpdates([key]);
+    set({ digest: NEW, version: "1.29.0" });
+    notifyUpdates([key]);
+    notifyUpdates([key]);
+    const sent = eventsOf("update_available").map((event) => event.message);
+    expect(sent.sort()).toEqual(["web/nginx: 1 → 2", "web/nginx: 1.27.3 → 1.29.0"]);
+    // Once the build is installed, the major version is not sent again.
+    report([item({ image: "nginx:1", digests: [NEW], imageId: NEW })]);
+    notifyUpdates([key]);
+    expect(eventsOf("update_available")).toHaveLength(2);
+    expect(listImages(serverId)[0]!.status).toBe("major");
   });
 
   test("the wait starts when latest moves, and again when it moves once more", async () => {

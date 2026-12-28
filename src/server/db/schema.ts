@@ -215,8 +215,8 @@ export const containers = sqliteTable(
     version: text(),
     sourceUrl: text(),
     imageCreatedAt: ts(),
-    /** Update already notified, so each is sent once. */
-    notifiedTarget: text(),
+    /** Updates already notified, so each is sent once. */
+    notified: text({ mode: "json" }).$type<string[]>().notNull().default([]),
     updatedAt: ts().notNull().default(now),
   },
   (t) => [
@@ -276,7 +276,7 @@ export const backups = sqliteTable(
     /** Builds the services ran, which a restore brings back. */
     images: text({ mode: "json" }).$type<BackupImage[]>().notNull(),
     /** The update that waits for this backup, null when it was made by hand. */
-    update: text({ mode: "json" }).$type<{ service: string; image: string; digest: string } | null>(),
+    update: text({ mode: "json" }).$type<{ service: string; image: string; digest: string; tag?: string } | null>(),
     error: text(),
     createdAt: ts().notNull().default(now),
     /** Last sign of progress. */
@@ -299,19 +299,24 @@ export const images = sqliteTable("images", {
   digest: text(),
   version: text(),
   createdAt: ts(),
-  /** Newer version tag allowed by the policy, null when the tag is the newest. */
+  /** Newest version tag of the same major version that the policy allows, null when the tag is the newest. */
   newestTag: text(),
+  /** Newest version tag of a later major version, if the policy allows it. */
+  newestMajor: text(),
   /** When the tag was seen to move to `digest`, or its build date at the first check. */
   digestSince: ts(),
   /** Build date of `newestTag`. */
   newestSince: ts(),
+  /** Build date of `newestMajor`. */
+  majorSince: ts(),
   checkedAt: ts(),
   error: text(),
   failures: integer().notNull().default(0),
   /** Null uses the default from the settings. */
   policy: text().$type<TagPolicy>(),
   ignored: bool().notNull().default(false),
-  skippedTarget: text(),
+  /** Targets of updates the user chose to skip. */
+  skipped: text({ mode: "json" }).$type<string[]>().notNull().default([]),
   prereleases: bool().notNull().default(false),
   /** Null uses the default from the settings. */
   minAgeDays: integer(),

@@ -2,10 +2,10 @@ import { eq } from "drizzle-orm";
 import { agentHub } from "../agents/hub";
 import { activeBackup, onBackup, onRestore, startBackup } from "../backups/jobs";
 import { db } from "../db/client";
-import { agents, serviceUpdates } from "../db/schema";
+import { agents, images, serviceUpdates } from "../db/schema";
 import { emitEvent } from "../events";
 import { createLogger } from "../logger";
-import { serviceLabel } from "../../shared/images";
+import { imageKey, parseImageRef, serviceLabel, tagTarget } from "../../shared/images";
 import { isUpdating, serviceRows, UPDATE_TTL_MS, updatePlan, type ServiceRow, type ServiceUpdateRow } from "./view";
 
 const log = createLogger("updates");
@@ -26,35 +26,62 @@ export function saveServiceUpdate(id: ServiceId, set: Partial<ServiceUpdateRow>)
     .run();
 }
 
-function sendUpdate(agentId: string, id: ServiceId, image: string, digest: string) {
-  saveServiceUpdate(id, { status: "updating", target: digest, error: null, changedAt: new Date() });
+/** What to install: a build of the tag in use, or with `tag` a newer version. */
+type Install = { image: string; digest: string; tag?: string };
+
+const targetOf = ({ digest, tag }: Pick<Install, "digest" | "tag">) => (tag ? tagTarget(tag) : digest);
+
+function markUpdating(id: ServiceId, install: Install) {
+  saveServiceUpdate(id, { status: "updating", target: targetOf(install), error: null, changedAt: new Date() });
+}
+
+function sendUpdate(agentId: string, id: ServiceId, { image, digest, tag }: Install) {
+  markUpdating(id, { image, digest, tag });
   const { project, service } = id;
-  agentHub.send(agentId, "update-container", { ttlMs: UPDATE_TTL_MS, payload: { project, service, image, digest } });
+  const payload = { project, service, image, digest, ...(tag ? { tag } : {}) };
+  agentHub.send(agentId, "update-container", { ttlMs: UPDATE_TTL_MS, payload });
+}
+
+/** Settings of an image also apply to its newer version. */
+function copySettings(row: ServiceRow, tag: string) {
+  const ref = parseImageRef(row.container.image);
+  if (!ref || !row.image) return;
+  const { registry, repository, policy, prereleases, minAgeDays } = row.image;
+  if (!policy && !prereleases && minAgeDays === null) return;
+  const key = imageKey({ ...ref, tag })!;
+  db.insert(images)
+    .values({ key, registry, repository, tag, policy, prereleases, minAgeDays })
+    .onConflictDoNothing()
+    .run();
 }
 
 /**
- * Has the agent install the newer build, after a backup where that is turned on. Returns why that is not possible, or
- * null once it was asked.
+ * Has the agent install the newer build, or another version when one is given, after a backup where that is turned on.
+ * Returns why that is not possible, or null once it was asked.
  */
-export function startUpdate(row: ServiceRow): string | null {
+export function startUpdate(row: ServiceRow, version?: { tag: string; digest: string }): string | null {
   const { container, agent, update, server } = row;
-  const { build } = updatePlan(row);
+  const { build: newer, versions } = updatePlan(row);
+  const build = version ?? newer;
   if (!agent?.canUpdate) return "container updates are not allowed on this server";
   if (!agentHub.isConnected(agent.id)) return "agent is not connected";
   if (isUpdating(update)) return "the update is already running";
   if (!build) return "there is no newer build of this tag to install";
+  if (version && !agent.canControl) return "this needs a newer agent";
+  if (version && !versions.includes(version.tag)) return "this version is not offered any more";
   if (activeBackup(server.id)) return "a backup or restore is running on this server";
   const { service, image } = container;
   const mode = update?.backupMode ?? server.backupMode;
+  const install: Install = { image, digest: build.digest, ...(version ? { tag: version.tag } : {}) };
+  if (version) copySettings(row, version.tag);
   if (mode === "off") {
-    sendUpdate(agent.id, container, image, build.digest);
+    sendUpdate(agent.id, container, install);
     return null;
   }
-  const waiting = { service, image, digest: build.digest };
-  const options = { stop: mode === "stop", folders: server.backupFolders, update: waiting };
+  const options = { stop: mode === "stop", folders: server.backupFolders, update: { service, ...install } };
   const error = startBackup(container, options);
   if (error) return `it cannot be backed up first: ${error}`;
-  saveServiceUpdate(container, { status: "updating", target: build.digest, error: null, changedAt: new Date() });
+  markUpdating(container, install);
   return null;
 }
 
@@ -107,12 +134,12 @@ function notifyFailure(row: ServiceRow, error: string) {
   });
 }
 
-function updateFailed(id: ServiceId, digest: string, error: string, status: "failed" | "rolled_back") {
+function updateFailed(id: ServiceId, target: string, error: string, status: "failed" | "rolled_back") {
   const row = findService(id);
   // A repeated attempt at the same build fails quietly.
-  const known = row?.update?.notifiedTarget === digest;
+  const known = row?.update?.notifiedTarget === target;
   log.warn("container update failed", { service: serviceLabel(id), error, status });
-  saveServiceUpdate(id, { status, target: digest, error, notifiedTarget: digest, changedAt: new Date() });
+  saveServiceUpdate(id, { status, target, error, notifiedTarget: target, changedAt: new Date() });
   if (row && !known) notifyFailure(row, error);
 }
 
@@ -122,21 +149,26 @@ onBackup(({ serverId, project, update }, error) => {
   if (update) {
     const id = { serverId, project, service: update.service };
     const agent = findService(id)?.agent;
-    if (error) updateFailed(id, update.digest, `the backup before it failed: ${error}`, "failed");
-    else if (agent) sendUpdate(agent.id, id, update.image, update.digest);
+    if (error) updateFailed(id, targetOf(update), `the backup before it failed: ${error}`, "failed");
+    else if (agent) sendUpdate(agent.id, id, update);
     else saveServiceUpdate(id, { status: null });
   }
   runAutoUpdates(serverId);
 });
 
 /** The builds newer than a restored backup are not installed again by themselves. */
-onRestore(({ serverId, project, service }, error) => {
+onRestore(({ serverId, project, service, images: restored }, error) => {
   if (!serverId || error) return;
   for (const row of serviceRows(serverId)) {
     const { container, image } = row;
     if (container.project !== project || (!project && container.service !== service)) continue;
-    const target = image?.digest;
-    if (!target || container.digests.includes(target)) continue;
+    // The backup may bring back an earlier tag, which the agent has not reported yet.
+    const saved = restored.find((entry) => entry.service === container.service);
+    const ref = saved && parseImageRef(saved.image);
+    const key = ref && imageKey(ref);
+    const known = key ? db.select().from(images).where(eq(images.key, key)).get() : image;
+    const target = known?.digest;
+    if (!target || target === saved?.digest || (!saved && container.digests.includes(target))) continue;
     saveServiceUpdate(container, { status: "rolled_back", target, error: null, changedAt: new Date() });
   }
 });
@@ -146,13 +178,14 @@ agentHub.onAck((command, ack) => {
   if (command.type !== "update-container" || !payload) return;
   const agent = db.select().from(agents).where(eq(agents.id, command.agentId)).get();
   if (!agent) return;
-  const { project = "", service = "", digest = "" } = payload;
+  const { project = "", service = "", digest = "", tag } = payload;
+  const target = targetOf({ digest, tag });
   const id = { serverId: agent.serverId, project, service };
   if (ack.ok) {
-    saveServiceUpdate(id, { status: null, target: digest, error: null, changedAt: new Date() });
+    saveServiceUpdate(id, { status: null, target, error: null, changedAt: new Date() });
   } else {
     const error = ack.error ?? "unknown error";
-    updateFailed(id, digest, error, ack.result?.rolledBack === true ? "rolled_back" : "failed");
+    updateFailed(id, target, error, ack.result?.rolledBack === true ? "rolled_back" : "failed");
   }
   runAutoUpdates(agent.serverId);
 });

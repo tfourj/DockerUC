@@ -4,16 +4,19 @@ import { z } from "zod";
 import { agentHub } from "../agents/hub";
 import { db } from "../db/client";
 import { images } from "../db/schema";
-import { checkImages, checkProgress } from "../images/checker";
+import { checkImages, checkProgress, tagDigest } from "../images/checker";
 import { saveServiceUpdate, startUpdate } from "../images/updates";
 import { imageRows, listImages, serviceRows, usedImageKeys } from "../images/view";
 import { BACKUP_MODES } from "../../shared/backups";
 import { MAX_AGE_DAYS, TAG_POLICIES } from "../../shared/images";
-import { parseBody } from "./util";
+import { errorMessage, parseBody } from "./util";
 
 export const imageRoutes = new Hono();
 
 imageRoutes.get("/", (c) => c.json({ images: listImages(), check: checkProgress() }));
+
+/** Skipped updates kept per image. Older ones are outdated. */
+const MAX_SKIPPED = 20;
 
 const checkSchema = z.object({ key: z.string().max(600).optional(), serverId: z.string().max(64).optional() });
 
@@ -32,7 +35,7 @@ const settingsSchema = z.object({
   key: z.string().min(1).max(600),
   policy: z.enum(TAG_POLICIES).nullable().optional(),
   ignored: z.boolean().optional(),
-  skippedTarget: z.string().max(200).nullable().optional(),
+  skip: z.object({ target: z.string().min(1).max(200), skipped: z.boolean() }).optional(),
   prereleases: z.boolean().optional(),
   minAgeDays: z.number().int().min(0).max(MAX_AGE_DAYS).nullable().optional(),
 });
@@ -41,9 +44,12 @@ const settingsSchema = z.object({
 imageRoutes.patch("/settings", async (c) => {
   const body = await parseBody(c, settingsSchema);
   if (body instanceof Response) return body;
-  const { key, ...set } = body;
+  const { key, skip, ...rest } = body;
   const [row] = imageRows([key]);
   if (!row) return c.json({ error: "not found" }, 404);
+  const others = row.skipped.filter((target) => target !== skip?.target);
+  const skipped = skip?.skipped ? [...others, skip.target].slice(-MAX_SKIPPED) : others;
+  const set = { ...rest, ...(skip ? { skipped } : {}) };
   if (Object.keys(set).length) db.update(images).set(set).where(eq(images.key, key)).run();
   const policyChanged = body.policy !== undefined && body.policy !== row.policy;
   const prereleasesChanged = body.prereleases !== undefined && body.prereleases !== row.prereleases;
@@ -58,6 +64,26 @@ imageRoutes.post("/:id/update", (c) => {
   const row = findService(c.req.param("id"));
   if (!row) return c.json({ error: "not found" }, 404);
   const error = startUpdate(row);
+  return error ? c.json({ error }, 409) : c.json({ ok: true });
+});
+
+/** Installs a newer version, which also changes the tag in the compose file. */
+imageRoutes.post("/:id/version", async (c) => {
+  const id = c.req.param("id");
+  const image = findService(id)?.image;
+  if (!image) return c.json({ error: "not found" }, 404);
+  const body = await parseBody(c, z.object({ tag: z.string().regex(/^\w[\w.-]{0,127}$/) }));
+  if (body instanceof Response) return body;
+  let digest: string;
+  try {
+    digest = await tagDigest(image, body.tag);
+  } catch (error) {
+    return c.json({ error: `could not read this version: ${errorMessage(error)}` }, 502);
+  }
+  // Read now: something may have changed while the registry answered.
+  const row = findService(id);
+  if (!row) return c.json({ error: "not found" }, 404);
+  const error = startUpdate(row, { tag: body.tag, digest });
   return error ? c.json({ error }, 409) : c.json({ ok: true });
 });
 

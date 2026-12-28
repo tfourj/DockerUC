@@ -22,10 +22,16 @@ const RETRY_MS = [15 * 60_000, 3600_000, 3 * 3600_000];
 
 const client = new RegistryClient(registryAuth);
 
+/** Digest a tag of an image points at now. */
+export const tagDigest = (row: ImageRow, tag: string) => client.digest(row, tag);
+
 /** Version tags compared with "latest" when the image does not state its version. */
 const VERSION_TAG_LOOKUPS = 5;
 
-type Remote = Pick<ImageRow, "digest" | "version" | "createdAt" | "newestTag" | "digestSince" | "newestSince">;
+type Remote = Pick<
+  ImageRow,
+  "digest" | "version" | "createdAt" | "digestSince" | "newestTag" | "newestSince" | "newestMajor" | "majorSince"
+>;
 
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const past = (date: Date | null) => (date && date.getTime() < Date.now() ? date : new Date());
@@ -82,10 +88,18 @@ export async function lookUp(row: ImageRow, policy: TagPolicy, registry: Registr
   const digestSince = moved ? past(row.digest ? null : createdAt) : row.digestSince;
 
   const followsTags = policy !== "digest" && parseTag(row.tag) !== null;
-  const newest = followsTags ? newestTag(row.tag, await registry.tags(row), policy, row.prereleases) : null;
-  const known = newest === row.newestTag && row.newestSince;
-  const newestSince = newest ? known || (await tagSince(row, newest, registry)) : null;
-  return { digest, version, createdAt, digestSince, newestTag: newest, newestSince };
+  const tags = followsTags ? await registry.tags(row) : [];
+  // A newer major version is looked for on its own, so it does not hide updates of the one in use.
+  const newest = newestTag(row.tag, tags, policy === "major" ? "minor" : policy, row.prereleases);
+  const highest = policy === "major" ? newestTag(row.tag, tags, policy, row.prereleases) : null;
+  const newestMajor = highest === newest ? null : highest;
+  const since = async (tag: string | null, known: string | null, knownSince: Date | null) => {
+    if (!tag) return null;
+    return (tag === known && knownSince) || (await tagSince(row, tag, registry));
+  };
+  const newestSince = await since(newest, row.newestTag, row.newestSince);
+  const majorSince = await since(newestMajor, row.newestMajor, row.majorSince);
+  return { digest, version, createdAt, digestSince, newestTag: newest, newestSince, newestMajor, majorSince };
 }
 
 /** Services whose image states no version show the one found for its digest. */
@@ -248,7 +262,7 @@ export function pruneImages() {
     .select()
     .from(images)
     .all()
-    .filter((row) => !used.has(row.key) && !row.ignored && !row.policy && !row.skippedTarget)
+    .filter((row) => !used.has(row.key) && !row.ignored && !row.policy && !row.skipped.length)
     .filter((row) => !row.prereleases && row.minAgeDays === null)
     .map((row) => row.key);
   if (unused.length) db.delete(images).where(inArray(images.key, unused)).run();

@@ -43,12 +43,12 @@ const eventsOf = (type: string) =>
   db.select().from(events).where(eq(events.serverId, serverId)).all().filter((e) => e.type === type);
 const row = () => serviceRows(serverId)[0]!;
 
-function connect(canUpdate: boolean) {
+function connect(canUpdate: boolean, canControl = canUpdate) {
   const key = generateSigningKey();
   const token = createEnrollmentToken(serverId).token.split(".")[0];
   // Pairing is limited per address.
   new FakeAgent(key, crypto.randomUUID()).hello().send({ type: "enroll", token, info });
-  agent = new FakeAgent(key).hello().send({ type: "status", info: { ...info, canUpdate } });
+  agent = new FakeAgent(key).hello().send({ type: "status", info: { ...info, canUpdate, canControl } });
   expect(agent.receive().type).toBe("welcome");
 }
 
@@ -109,6 +109,33 @@ describe("container updates", () => {
     offer({ digest: NEW });
     runAutoUpdates();
     expect(sent()[0]!.payload).toMatchObject({ image: "nginx:1.29", digest: NEW });
+  });
+
+  test("installs a newer version by hand and keeps the settings of the image", () => {
+    const version = { tag: "2.0", digest: NEWER };
+    offer({ digest: OLD, newestTag: "1.30", newestMajor: "2.0", minAgeDays: 7 });
+    expect(listImages(serverId)[0]!.versions).toEqual(["1.30", "2.0"]);
+    expect(startUpdate(row(), { ...version, tag: "3.0" })).toContain("not offered");
+    expect(startUpdate(row(), version)).toBeNull();
+    const command = agent.receive();
+    expect(command.payload).toMatchObject({ image: "nginx:1.29", digest: NEWER, tag: "2.0" });
+    const copied = db.select().from(images).where(eq(images.key, "docker.io/library/nginx:2.0")).get();
+    expect(copied).toMatchObject({ minAgeDays: 7, tag: "2.0" });
+    agent.send({ type: "ack", id: command.id, ok: false, error: "it stopped", result: { rolledBack: true } });
+    expect(listImages(serverId)[0]).toMatchObject({ updateError: "it stopped", updating: false });
+    offer({ digest: NEW, minAgeDays: null });
+    auto(true);
+    runAutoUpdates();
+    expect(sent()[1]!.payload).toEqual({ project: "web", service: "nginx", image: "nginx:1.29", digest: NEW });
+  });
+
+  test("changing the version needs an agent that can do it", () => {
+    agent.end();
+    connect(true, false);
+    report(item());
+    offer({ digest: OLD, newestTag: "1.30" });
+    expect(listImages(serverId)[0]!.versions).toEqual([]);
+    expect(startUpdate(row(), { tag: "1.30", digest: NEW })).toBe("this needs a newer agent");
   });
 
   test("leaves ignored, stopped and digest pinned services alone", () => {
