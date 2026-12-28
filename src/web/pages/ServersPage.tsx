@@ -31,6 +31,7 @@ import { api } from "@/lib/api";
 import { timeAgo } from "@/lib/format";
 import { useAction } from "@/lib/mutations";
 import type { Agent, ServerItem } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import { InstallDialog } from "./InstallDialog";
 import { ServerDialog } from "./ServerDialog";
 
@@ -69,6 +70,39 @@ function AgentLine({ agent }: { agent: Agent }) {
           <TooltipContent>{agent.lastUpdateError}</TooltipContent>
         </Tooltip>
       )}
+    </span>
+  );
+}
+
+/** What was allowed on the machine, with the setting that does it. */
+function Permissions({ agent }: { agent: Agent }) {
+  const permissions = [
+    { label: "Updates", on: agent.canUpdate, name: "UPDATES" },
+    { label: "Backups", on: agent.canBackup, name: "BACKUPS" },
+  ];
+  return (
+    <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+      {permissions.map(({ label, on, name }) => (
+        <Tooltip key={name}>
+          <TooltipTrigger asChild>
+            <button type="button" className="flex items-center gap-1.5">
+              <span className={cn("size-2 rounded-full", on ? "bg-success" : "bg-destructive")} />
+              {label}
+              <span className="sr-only">{on ? "allowed" : "not allowed"}</span>
+            </button>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-72">
+            <p className="font-medium">
+              {label} {on ? "allowed" : "not allowed"}
+            </p>
+            <p>
+              {agent.mode === "docker"
+                ? `DOCKERUC_ALLOW_${name} is ${on ? "" : "not "}set to "true" on this agent`
+                : `Change it with dockeruc-agent allow-${name.toLowerCase()} ${on ? "off" : "on"}`}
+            </p>
+          </TooltipContent>
+        </Tooltip>
+      ))}
     </span>
   );
 }
@@ -200,6 +234,10 @@ function ServerCard({ server, onEdit, onInstall }: { server: ServerItem; onEdit:
             <dt className="text-muted-foreground">Agent</dt>
             <dd>
               <AgentLine agent={agent} />
+            </dd>
+            <dt className="text-muted-foreground">Allowed</dt>
+            <dd>
+              <Permissions agent={agent} />
             </dd>
             {facts.map(([name, value]) => (
               <div key={name} className="contents">
