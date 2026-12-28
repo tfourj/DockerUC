@@ -1,0 +1,147 @@
+// Command dockeruc-agent reports the containers and images of a Docker host to DockerUC.
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/tfourj/DockerUC/agent/internal/core"
+	"github.com/tfourj/DockerUC/agent/internal/docker"
+)
+
+var version = "dev"
+
+const (
+	stateDir   = "/var/lib/dockeruc-agent"
+	binaryPath = "/usr/local/bin/dockeruc-agent"
+	// Docker is read this often, and reported when something changed.
+	pollInterval = 30 * time.Second
+	// Without changes, a report is still sent this often.
+	reportInterval = 15 * time.Minute
+)
+
+func component(client *docker.Client) core.Component {
+	c := core.Component{
+		Name:       "dockeruc-agent",
+		Version:    version,
+		Mode:       core.ModeBinary,
+		TagPrefix:  "agent-v",
+		Manifest:   "agent-release.json",
+		StateDir:   stateDir,
+		BinaryPath: binaryPath,
+		UnitPath:   "/etc/systemd/system/dockeruc-agent.service",
+		Unit:       fmt.Sprintf(core.UnitTemplate, "DockerUC agent", binaryPath, stateDir+" /usr/local/bin"),
+		Arches:     map[string]string{"amd64": "amd64", "arm64": "arm64", "arm": "armv7"},
+	}
+	if dir := os.Getenv("DOCKERUC_AGENT_STATE_DIR"); dir != "" {
+		c.StateDir = dir
+	}
+	// Set in the agent's image.
+	if os.Getenv("DOCKERUC_AGENT_MODE") == string(core.ModeDocker) {
+		c.Mode = core.ModeDocker
+		// A container's own hostname is its id.
+		c.Hostname = sync.OnceValue(func() string {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			return client.Hostname(ctx)
+		})
+	}
+	return c
+}
+
+func main() {
+	client, err := docker.NewClient(os.Getenv("DOCKER_HOST"))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	core.Main(component(client), "reports Docker images to DockerUC", func() core.Options {
+		r := &reporter{read: client.Inventory, now: time.Now}
+		return core.Options{Handlers: map[string]core.Handler{"refresh": r.refresh}, Loop: r.loop}
+	})
+}
+
+type inventoryMessage struct {
+	Type      string           `json:"type"`
+	Inventory docker.Inventory `json:"inventory"`
+}
+
+// reporter sends the inventory when the agent connects, when it changed and when the server asks.
+type reporter struct {
+	read func(context.Context) docker.Inventory
+	now  func() time.Time
+
+	mu        sync.Mutex
+	send      func(any) error
+	last      []byte
+	sentAt    time.Time
+	lastError string
+}
+
+// report reads Docker and sends the result if it is new, or in any case with force.
+func (r *reporter) report(ctx context.Context, force bool) (docker.Inventory, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	readCtx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	inv := r.read(readCtx)
+	if ctx.Err() != nil {
+		return inv, ctx.Err()
+	}
+	if inv.Error != r.lastError {
+		if inv.Error != "" {
+			log.Printf("cannot read Docker: %s", inv.Error)
+		} else {
+			log.Print("Docker can be read again")
+		}
+		r.lastError = inv.Error
+	}
+	data, err := json.Marshal(inv)
+	if err != nil {
+		return inv, err
+	}
+	if !force && bytes.Equal(data, r.last) && r.now().Sub(r.sentAt) < reportInterval {
+		return inv, nil
+	}
+	if r.send == nil {
+		return inv, errors.New("not connected")
+	}
+	if err := r.send(inventoryMessage{Type: "inventory", Inventory: inv}); err != nil {
+		return inv, err
+	}
+	r.last, r.sentAt = data, r.now()
+	return inv, nil
+}
+
+func (r *reporter) loop(ctx context.Context, send func(any) error) {
+	r.mu.Lock()
+	r.send = send
+	r.mu.Unlock()
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
+	for force := true; ; force = false {
+		if _, err := r.report(ctx, force); err != nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (r *reporter) refresh(ctx context.Context) (core.Reply, error) {
+	inv, err := r.report(ctx, true)
+	if err == nil && inv.Error != "" {
+		err = errors.New(inv.Error)
+	}
+	return core.Reply{Result: map[string]any{"services": len(inv.Items)}}, err
+}
