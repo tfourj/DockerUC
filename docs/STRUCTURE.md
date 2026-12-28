@@ -10,6 +10,7 @@ DockerUC/
 ├── src/
 │   ├── shared/                      Code used by both server and UI
 │   │   ├── images.ts                Image names, version tags, tag policies, update status
+│   │   ├── exclude.ts               Patterns for services a server leaves out
 │   │   ├── events.ts                Event types, labels, severities, template variables
 │   │   ├── channels.ts              Notification channel types and their config fields
 │   │   ├── templates.ts             Template rendering and example events
