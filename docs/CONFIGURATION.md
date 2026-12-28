@@ -92,7 +92,7 @@ Images used by several servers are checked once.
 | Ignored      | Updates are ignored                                                  |
 | Pinned       | Set by digest only. Write `name:tag@sha256:...` to get updates       |
 | Local build  | Built on the server, not pulled from a registry                      |
-| Check failed | The registry could not be read, hover the status to see why          |
+| Check failed | Several checks in a row failed, hover the status to see why          |
 
 Newer versions are searched among tags of the same form, so `16.4-alpine` is compared with `17.0-alpine` and not with
 `17.0`. **Settings → General → Update to** limits them to the same major or minor version, or to rebuilds of the same
@@ -128,6 +128,11 @@ left out. Channels can be limited to some servers.
 
 Each update is sent once. Updates found together on a server share one message; turn off **One notification per
 server** in **Settings → General** to get one for each image.
+
+A failed image check is repeated after 15 minutes, 1 hour and 3 hours. Only after 4 failures in a row (**Failed checks
+before alert** in **Settings → General**) it is shown as failed and sent, as one message for all images affected.
+Until then the last known state stays. Agents likewise report Docker as unreachable after 2 minutes, and are reported
+as disconnected after 90 seconds.
 
 Failed deliveries are retried up to 6 times. Each attempt is shown in **Events**, where you can also retry by hand.
 
