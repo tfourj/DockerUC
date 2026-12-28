@@ -54,3 +54,6 @@ log.info("listening", { port: server.port, baseUrl: env.baseUrl });
 startReleaseChecks();
 startImageChecks();
 startMaintenance();
+
+// As the first process of a container, Bun would ignore this and be killed after Docker's 10 seconds.
+process.on("SIGTERM", () => process.exit(0));
