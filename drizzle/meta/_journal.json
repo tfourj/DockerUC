@@ -22,6 +22,13 @@
       "when": 1798487811609,
       "tag": "0002_image_age",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1798488819943,
+      "tag": "0003_server_exclusions",
+      "breakpoints": true
     }
   ]
 }

@@ -116,6 +116,9 @@ export const servers = sqliteTable("servers", {
   dockerError: text(),
   /** Last successful inventory. */
   reportedAt: ts(),
+  /** Patterns of services that are left out, see src/shared/exclude.ts. */
+  excludedImages: text({ mode: "json" }).$type<string[]>().notNull().default([]),
+  excludedContainers: text({ mode: "json" }).$type<string[]>().notNull().default([]),
   createdAt: ts().notNull().default(now),
   updatedAt: ts().notNull().default(now),
 });

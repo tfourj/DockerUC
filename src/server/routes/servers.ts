@@ -8,7 +8,9 @@ import { serializeAgent } from "../agents/serialize";
 import { db } from "../db/client";
 import { agents, servers } from "../db/schema";
 import { env } from "../env";
+import { dropExcluded } from "../images/inventory";
 import { listImages, type ImageView } from "../images/view";
+import { patternsSchema, type Exclusions } from "../../shared/exclude";
 import { compareNames } from "../../shared/sort";
 import { parseBody } from "./util";
 
@@ -81,7 +83,24 @@ function enrollment(serverId: string) {
 const serverInput = z.object({
   name: z.string().trim().min(1).max(64),
   description: z.string().trim().max(300).nullable().default(null),
+  excludedImages: patternsSchema.optional(),
+  excludedContainers: patternsSchema.optional(),
 });
+
+const unique = (patterns: string[]) => [...new Set(patterns)];
+
+function setExclusions(server: ServerRow, next: Exclusions): ServerRow {
+  const set = { excludedImages: unique(next.excludedImages), excludedContainers: unique(next.excludedContainers) };
+  const updated = db.update(servers).set(set).where(eq(servers.id, server.id)).returning().get();
+  dropExcluded(updated);
+  return updated;
+}
+
+/** Services that are no longer excluded come back with a new report. */
+function requestReport(serverId: string) {
+  const agent = agentOf(serverId);
+  if (agent && agentHub.isConnected(agent.id)) agentHub.send(agent.id, "refresh", { ttlMs: 30_000 });
+}
 
 serverRoutes.get("/", (c) => c.json({ servers: listServers() }));
 
@@ -102,12 +121,35 @@ serverRoutes.patch("/:id", async (c) => {
   if (!server) return c.json({ error: "not found" }, 404);
   const body = await parseBody(c, serverInput);
   if (body instanceof Response) return body;
-  const updated = db
+  const { name, description, excludedImages, excludedContainers } = body;
+  let updated = db
     .update(servers)
-    .set({ ...body, updatedAt: new Date() })
+    .set({ name, description, updatedAt: new Date() })
     .where(eq(servers.id, server.id))
     .returning()
     .get();
+  if (excludedImages || excludedContainers) {
+    updated = setExclusions(updated, {
+      excludedImages: excludedImages ?? server.excludedImages,
+      excludedContainers: excludedContainers ?? server.excludedContainers,
+    });
+    requestReport(server.id);
+  }
+  return c.json({ server: serializeServer(updated) });
+});
+
+const excludeInput = z.object({ images: patternsSchema.default([]), containers: patternsSchema.default([]) });
+
+/** Adds to the exclusions of a server. */
+serverRoutes.post("/:id/exclude", async (c) => {
+  const server = findServer(c.req.param("id"));
+  if (!server) return c.json({ error: "not found" }, 404);
+  const body = await parseBody(c, excludeInput);
+  if (body instanceof Response) return body;
+  const updated = setExclusions(server, {
+    excludedImages: [...server.excludedImages, ...body.images],
+    excludedContainers: [...server.excludedContainers, ...body.containers],
+  });
   return c.json({ server: serializeServer(updated) });
 });
 

@@ -3,6 +3,7 @@ import { db } from "../db/client";
 import { containers, images, servers } from "../db/schema";
 import { emitEvent } from "../events";
 import { imageKey, imageVersion, parseImageRef, shortDigest } from "../../shared/images";
+import { isExcluded } from "../../shared/exclude";
 import type { Inventory, InventoryItem } from "../../shared/images";
 import { queueImageChecks } from "./checker";
 
@@ -88,6 +89,7 @@ export function saveInventory(serverId: string, inventory: Inventory, now = new 
 
   db.transaction((tx) => {
     for (const item of inventory.items) {
+      if (isExcluded(item, server)) continue;
       const row = toRow(serverId, item);
       const id = `${row.project}\n${row.service}`;
       const before = known.get(id);
@@ -134,4 +136,11 @@ export function saveInventory(serverId: string, inventory: Inventory, now = new 
   }
   for (const { before, after } of updated) emitUpdated(server.name, before, after);
   queueImageChecks([...imagesInUse.keys()], { onlyNew: true });
+}
+
+/** Removes services that are excluded by now. Those no longer excluded return with the agent's next report. */
+export function dropExcluded(server: typeof servers.$inferSelect) {
+  const rows = db.select().from(containers).where(eq(containers.serverId, server.id)).all();
+  const gone = rows.filter((row) => isExcluded(row, server)).map((row) => row.id);
+  if (gone.length) db.delete(containers).where(inArray(containers.id, gone)).run();
 }

@@ -70,4 +70,41 @@ describe("api", () => {
     expect(overview).toMatchObject({ counts: { services: 1, projects: 1 }, updates: [] });
     expect(overview.history.length).toBe(30);
   });
+
+  test("excluded services disappear and stay away", async () => {
+    const { id } = db.insert(servers).values({ name: "vps" }).returning().get();
+    const digest = `sha256:${"a".repeat(64)}`;
+    const item = (project: string, container: string, image: string) => ({
+      ...{ project, service: container, container, image, replicas: 1, state: "running" },
+      ...{ imageId: digest, digests: [digest], labels: {}, env: {}, createdAt: "" },
+    });
+    const report = () =>
+      saveInventory(id, {
+        dockerVersion: "29",
+        error: "",
+        items: [
+          item("source", "coolify-db", "registry.invalid/postgres:15"),
+          item("shop", "db", "registry.invalid/postgres:15"),
+          item("shop", "app", "registry.invalid/app:1"),
+        ],
+      });
+    const shown = async () => {
+      const { images: list } = (await (await imageRoutes.request("/")).json()) as { images: { container: string }[] };
+      return list.map((image) => image.container);
+    };
+    report();
+    expect((await shown()).length).toBe(3);
+    await serverRoutes.request(`/${id}/exclude`, json("POST", { containers: ["coolify-*"] }));
+    expect(await shown()).toEqual(["app", "db"]);
+    report();
+    expect(await shown()).toEqual(["app", "db"]);
+
+    // Saving only the name keeps the exclusions, an empty list removes them.
+    await serverRoutes.request(`/${id}`, json("PATCH", { name: "vps2" }));
+    report();
+    expect(await shown()).toEqual(["app", "db"]);
+    await serverRoutes.request(`/${id}`, json("PATCH", { name: "vps2", excludedContainers: [] }));
+    report();
+    expect((await shown()).length).toBe(3);
+  });
 });
