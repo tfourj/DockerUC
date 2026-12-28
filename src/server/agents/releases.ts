@@ -7,7 +7,7 @@ import { getSettings } from "../settings";
 import { isNewerVersion, parseVersion } from "../../shared/version";
 import { agentHub } from "./hub";
 import { PROTOCOL_VERSION } from "./protocol";
-import { queueAgentUpdateEvent } from "./update-events";
+import { queueAgentEvent } from "./agent-events";
 
 const log = createLogger("releases");
 
@@ -147,7 +147,7 @@ function handleAgentRelease(agent: AgentRow, release: NonNullable<LatestRelease>
       .set({ latestVersion: release.version, updateCheckedAt: new Date() })
       .where(eq(agents.id, agent.id))
       .run();
-    queueAgentUpdateEvent("agent_update_available", {
+    queueAgentEvent("agent_update_available", {
       agentId: agent.id,
       serverId: agent.serverId,
       server: name,
@@ -239,7 +239,7 @@ agentHub.onAck((command, ack) => {
       .where(eq(agents.id, agent.id))
       .run();
     const name = serverName(agent);
-    queueAgentUpdateEvent("agent_update_failed", {
+    queueAgentEvent("agent_update_failed", {
       agentId: agent.id,
       serverId: agent.serverId,
       server: name,

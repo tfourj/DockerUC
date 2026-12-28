@@ -20,12 +20,14 @@ import {
   type AgentMessage,
   type CommandType,
 } from "./protocol";
-import { queueAgentUpdateEvent } from "./update-events";
+import { dropAgentEvent, queueAgentEvent } from "./agent-events";
 
 const log = createLogger("agents");
 
 const HELLO_TIMEOUT_MS = 10_000;
 const DISCONNECT_GRACE_MS = 90_000;
+/** Agents take longer to come back when DockerUC itself was gone, since they try less often by then. */
+const RESTART_GRACE_MS = 5 * 60_000;
 type Conn = {
   ws: WSContext;
   nonce: string;
@@ -81,8 +83,11 @@ class AgentHub {
   private inventoryHooks: InventoryHook[] = [];
   private callHandlers = new Map<string, CallHandler>();
 
-  /** Mark every agent offline on startup; live sessions reconnect on their own. */
+  /** Marks every agent offline on startup. Those that come back were not gone, so only the others are reported. */
   reset() {
+    for (const agent of db.select().from(agents).where(eq(agents.disconnectNotified, false)).all()) {
+      this.reportUnlessBack(agent.id, RESTART_GRACE_MS);
+    }
     db.update(agents).set({ connected: false }).run();
     db.update(servers).set({ online: false }).run();
   }
@@ -225,6 +230,7 @@ class AgentHub {
     const versionChanged = !!agent.version && agent.version !== info.version;
     this.saveInfo(agent.id, info, {
       connected: true,
+      disconnectNotified: false,
       ...(versionChanged ? { updateStatus: "updated", lastUpdateError: null } : {}),
     });
     markServer(agent.serverId, true);
@@ -233,17 +239,21 @@ class AgentHub {
     if (pendingDisconnect) {
       clearTimeout(pendingDisconnect);
       this.disconnectTimers.delete(agent.id);
-    } else if (!agent.connected) {
-      emitEvent({
-        type: "agent_connected",
+    }
+    // Only news when the agent was reported as disconnected before.
+    if (agent.disconnectNotified && !dropAgentEvent("agent_disconnected", agent.id)) {
+      queueAgentEvent("agent_connected", {
+        agentId: agent.id,
         serverId: agent.serverId,
+        server: name,
+        version: info.version,
         title: `${name} connected`,
         message: `Agent on ${name} connected (v${info.version})`,
         data: { server: name, version: info.version },
       });
     }
     if (versionChanged) {
-      queueAgentUpdateEvent("agent_updated", {
+      queueAgentEvent("agent_updated", {
         agentId: agent.id,
         serverId: agent.serverId,
         server: name,
@@ -354,20 +364,28 @@ class AgentHub {
     log.info("agent disconnected", { agentId });
     if (!row) return;
     markServer(row.serverId, false);
+    if (!row.disconnectNotified) this.reportUnlessBack(agentId, DISCONNECT_GRACE_MS);
+  }
+
+  /** Reports an agent as disconnected if it does not return in time. */
+  private reportUnlessBack(agentId: string, graceMs: number) {
     const timer = setTimeout(() => {
       this.disconnectTimers.delete(agentId);
       if (this.sessions.has(agentId)) return;
       const agent = db.select().from(agents).where(eq(agents.id, agentId)).get();
       if (!agent) return;
       const name = serverName(agent.serverId, agent.hostname);
-      emitEvent({
-        type: "agent_disconnected",
+      db.update(agents).set({ disconnectNotified: true }).where(eq(agents.id, agentId)).run();
+      queueAgentEvent("agent_disconnected", {
+        agentId,
         serverId: agent.serverId,
+        server: name,
+        version: agent.version,
         title: `${name} disconnected`,
         message: `Agent on ${name} lost its connection`,
         data: { server: name, version: agent.version },
       });
-    }, DISCONNECT_GRACE_MS);
+    }, graceMs);
     this.disconnectTimers.set(agentId, timer);
   }
 

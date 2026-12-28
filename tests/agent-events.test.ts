@@ -2,17 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { desc, eq } from "drizzle-orm";
 import { db } from "../src/server/db/client";
 import { events } from "../src/server/db/schema";
-import {
-  flushAgentUpdateEvents,
-  GROUP_MAX_MS,
-  GROUP_QUIET_MS,
-  groupDelay,
-  groupedEvent,
-  queueAgentUpdateEvent,
-  type AgentUpdateEvent,
-} from "../src/server/agents/update-events";
+import { groupedEvent, queueAgentEvent, type AgentEvent } from "../src/server/agents/agent-events";
+import { flushGroup, GROUP_MAX_MS, GROUP_QUIET_MS, groupDelay } from "../src/server/event-groups";
 
-function updated(device: string, version = "0.1.4"): AgentUpdateEvent {
+function updated(device: string, version = "0.1.4"): AgentEvent {
   return {
     agentId: `agent-${device}`,
     serverId: `id-${device}`,
@@ -24,7 +17,7 @@ function updated(device: string, version = "0.1.4"): AgentUpdateEvent {
   };
 }
 
-describe("grouped agent update events", () => {
+describe("grouped agent events", () => {
   test("a single agent keeps its own event", () => {
     expect(groupedEvent("agent_updated", [updated("nas")])).toEqual({
       type: "agent_updated",
@@ -61,10 +54,10 @@ describe("grouped agent update events", () => {
   });
 
   test("queued events are recorded once as a group, keeping the latest per device", () => {
-    queueAgentUpdateEvent("agent_update_available", { ...updated("nas", "0.1.4"), title: "old" });
-    queueAgentUpdateEvent("agent_update_available", updated("nas", "0.1.5"));
-    queueAgentUpdateEvent("agent_update_available", updated("pve", "0.1.5"));
-    flushAgentUpdateEvents("agent_update_available");
+    queueAgentEvent("agent_update_available", { ...updated("nas", "0.1.4"), title: "old" });
+    queueAgentEvent("agent_update_available", updated("nas", "0.1.5"));
+    queueAgentEvent("agent_update_available", updated("pve", "0.1.5"));
+    flushGroup("agent_update_available");
     const rows = db
       .select()
       .from(events)

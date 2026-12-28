@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { createEnrollmentToken } from "../src/server/agents/enroll";
 import { agentHub } from "../src/server/agents/hub";
 import { generateSigningKey } from "../src/server/crypto/signing";
 import { db } from "../src/server/db/client";
-import { agents, servers } from "../src/server/db/schema";
+import { agents, events, servers } from "../src/server/db/schema";
+import { flushGroups } from "../src/server/event-groups";
 import { FakeAgent, info } from "./fake-agent";
 
 let serverId: string;
@@ -58,5 +59,65 @@ describe("agent connections", () => {
     const plain = new FakeAgent(generateSigningKey()).hello();
     plain.raw(JSON.stringify({ type: "status", info }));
     expect(plain.closed).toBe(4400);
+  });
+});
+
+describe("connection notifications", () => {
+  beforeEach(() => {
+    db.delete(agents).run();
+    db.delete(events).run();
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    flushGroups();
+    jest.useRealTimers();
+  });
+
+  const connect = (key: ReturnType<typeof generateSigningKey>) =>
+    new FakeAgent(key).hello().send({ type: "status", info });
+  const titles = () => {
+    const rows = db.select().from(events).orderBy(events.id).all();
+    return rows.filter((event) => event.type !== "agent_enrolled").map((event) => event.title);
+  };
+  const minutes = (n: number) => jest.advanceTimersByTime(n * 60_000);
+
+  test("a short interruption or a restart of DockerUC is not reported", () => {
+    const { key, agent: first } = pair();
+    first.end();
+    const agent = connect(key);
+    agent.end();
+    minutes(1);
+    connect(key);
+    minutes(10);
+    agentHub.reset();
+    minutes(4);
+    connect(key).end();
+    connect(key);
+    minutes(10);
+    expect(titles()).toEqual([]);
+  });
+
+  test("an agent that stays away is reported once, and once when it is back", () => {
+    const { key, agent: first } = pair();
+    first.end();
+    connect(key).end();
+    minutes(3);
+    expect(titles()).toEqual(["nas disconnected"]);
+    agentHub.reset();
+    minutes(10);
+    expect(titles()).toEqual(["nas disconnected"]);
+    connect(key);
+    minutes(2);
+    expect(titles()).toEqual(["nas disconnected", "nas connected"]);
+  });
+
+  test("an agent that returns before the report is sent is not reported", () => {
+    const { key, agent: first } = pair();
+    first.end();
+    connect(key).end();
+    minutes(2);
+    connect(key);
+    minutes(10);
+    expect(titles()).toEqual([]);
   });
 });
