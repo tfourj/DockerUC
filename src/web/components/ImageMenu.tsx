@@ -1,8 +1,9 @@
-import { BellOff, Code, ExternalLink, MoreHorizontal, RefreshCw, SkipForward, Tag } from "lucide-react";
+import { BellOff, Clock, Code, ExternalLink, MoreHorizontal, RefreshCw, SkipForward, Tag } from "lucide-react";
 import { TAG_POLICIES, TAG_POLICY_LABELS, parseTag, type TagPolicy } from "@shared/images";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuRadioGroup,
@@ -19,9 +20,49 @@ import { useAction } from "@/lib/mutations";
 import type { ImageItem } from "@/lib/types";
 
 /** Radio value for "use the setting". Radix does not allow an empty value. */
-const DEFAULT_POLICY = "default";
+const DEFAULT = "default";
 
-type ImageSettings = { policy?: TagPolicy | null; ignored?: boolean; skippedTarget?: string | null };
+const AGES = [0, 1, 3, 7, 14, 30];
+const ageLabel = (days: number) => (days === 0 ? "None" : `${days} ${days === 1 ? "day" : "days"}`);
+
+type ImageSettings = Partial<Pick<ImageItem, "policy" | "ignored" | "skippedTarget" | "prereleases" | "minAgeDays">>;
+
+/** Submenu that picks one value for this image, or null for the one from the settings. */
+function ChoiceMenu({
+  icon: Icon,
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  icon: typeof Tag;
+  label: string;
+  value: string | null;
+  options: [value: string, label: string][];
+  onChange: (value: string | null) => void;
+}) {
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger>
+        <Icon />
+        {label}
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent>
+        <DropdownMenuRadioGroup
+          value={value ?? DEFAULT}
+          onValueChange={(next) => onChange(next === DEFAULT ? null : next)}
+        >
+          <DropdownMenuRadioItem value={DEFAULT}>Default</DropdownMenuRadioItem>
+          {options.map(([option, text]) => (
+            <DropdownMenuRadioItem key={option} value={option}>
+              {text}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+}
 
 function LinkItem({ href, icon: Icon, label }: { href: string; icon: typeof Tag; label: string }) {
   return (
@@ -57,7 +98,7 @@ export function ImageMenu({ image }: { image: ImageItem }) {
               <RefreshCw />
               Check now
             </DropdownMenuItem>
-            {image.status === "update" && (
+            {(image.status === "update" || image.status === "waiting") && (
               <DropdownMenuItem onClick={() => change.mutate({ skippedTarget: image.target })}>
                 <SkipForward />
                 <span className="truncate">Skip {latestLabel(image)}</span>
@@ -73,27 +114,29 @@ export function ImageMenu({ image }: { image: ImageItem }) {
               <BellOff />
               {image.ignored ? "Stop ignoring" : "Ignore updates"}
             </DropdownMenuItem>
+            <DropdownMenuSeparator />
             {image.tag && parseTag(image.tag) && (
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger>
-                  <Tag />
-                  Update to
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent>
-                  <DropdownMenuRadioGroup
-                    value={image.policy ?? DEFAULT_POLICY}
-                    onValueChange={(v) => change.mutate({ policy: v === DEFAULT_POLICY ? null : (v as TagPolicy) })}
-                  >
-                    <DropdownMenuRadioItem value={DEFAULT_POLICY}>Default</DropdownMenuRadioItem>
-                    {TAG_POLICIES.map((policy) => (
-                      <DropdownMenuRadioItem key={policy} value={policy}>
-                        {TAG_POLICY_LABELS[policy]}
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
+              <ChoiceMenu
+                icon={Tag}
+                label="Update to"
+                value={image.policy}
+                options={TAG_POLICIES.map((policy) => [policy, TAG_POLICY_LABELS[policy]])}
+                onChange={(policy) => change.mutate({ policy: policy as TagPolicy | null })}
+              />
             )}
+            <ChoiceMenu
+              icon={Clock}
+              label="Minimum age"
+              value={image.minAgeDays === null ? null : String(image.minAgeDays)}
+              options={AGES.map((days) => [String(days), ageLabel(days)])}
+              onChange={(days) => change.mutate({ minAgeDays: days === null ? null : Number(days) })}
+            />
+            <DropdownMenuCheckboxItem
+              checked={image.prereleases}
+              onCheckedChange={(checked) => change.mutate({ prereleases: checked === true })}
+            >
+              Include pre-releases
+            </DropdownMenuCheckboxItem>
           </>
         )}
         {key && hasLinks && <DropdownMenuSeparator />}

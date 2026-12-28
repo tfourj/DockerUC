@@ -60,6 +60,8 @@ export type ImageItem = {
   current: string | null;
   latest: string | null;
   target: string | null;
+  /** When a waiting update is old enough. */
+  readyAt: string | null;
   registryUrl: string | null;
   latestDigest: string | null;
   latestCreatedAt: string | null;
@@ -68,6 +70,9 @@ export type ImageItem = {
   policy: TagPolicy | null;
   ignored: boolean;
   skippedTarget: string | null;
+  prereleases: boolean;
+  /** Null uses the setting. */
+  minAgeDays: number | null;
 };
 
 export type CheckProgress = { running: boolean; total: number; done: number };
@@ -133,6 +138,7 @@ export type AppSettings = {
   agentUpdateCheckMinutes: number;
   imageCheckMinutes: number;
   tagPolicy: TagPolicy;
+  minAgeDays: number;
   groupUpdates: boolean;
   eventRetentionDays: number;
   time: TimePreferences;

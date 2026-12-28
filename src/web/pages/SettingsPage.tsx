@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Eye, EyeOff, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { DEFAULT_TEMPLATE, EVENT_LABELS, EVENT_TYPES, TEMPLATE_VARIABLES, type EventType } from "@shared/events";
-import { TAG_POLICIES, TAG_POLICY_LABELS, type TagPolicy } from "@shared/images";
+import { MAX_AGE_DAYS, TAG_POLICIES, TAG_POLICY_LABELS, type TagPolicy } from "@shared/images";
 import { matchTemplatePreset, TEMPLATE_PRESETS } from "@shared/template-presets";
 import { Field, SwitchRow } from "@/components/common";
 import { TemplatePreview } from "@/components/TemplatePreview";
@@ -113,6 +113,14 @@ function GeneralTab({ data, onSave }: { data: SettingsResponse; onSave: (p: Part
               </SelectContent>
             </Select>
           </Field>
+          <NumberField
+            label="Minimum age (days)"
+            help="Restarts when a newer release comes out"
+            value={s.minAgeDays}
+            min={0}
+            max={MAX_AGE_DAYS}
+            onChange={(v) => setS({ ...s, minAgeDays: v })}
+          />
           <NumberField
             label="Agent update check (minutes)"
             value={s.agentUpdateCheckMinutes}

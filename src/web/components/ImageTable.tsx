@@ -26,7 +26,7 @@ function CurrentVersion({ image }: { image: ImageItem }) {
 }
 
 function LatestVersion({ image }: { image: ImageItem }) {
-  const hasUpdate = image.status === "update" || image.status === "skipped";
+  const hasUpdate = ["update", "waiting", "prerelease", "skipped"].includes(image.status);
   if (!hasUpdate) return <span className="text-muted-foreground font-mono text-xs">{image.latest ?? "-"}</span>;
   // The registry's digest and build date belong to the followed tag, not to a newer one.
   const built = image.level === "rebuild" ? image.latestCreatedAt : null;
@@ -42,8 +42,15 @@ function LatestVersion({ image }: { image: ImageItem }) {
   );
 }
 
+function statusDetail(image: ImageItem): string | null {
+  if (image.checkError) return image.checkError;
+  if (image.readyAt) return `Reported ${formatDateTime(image.readyAt)} if nothing newer comes out`;
+  if (image.status === "prerelease") return `${image.tag} points at a pre-release now`;
+  return image.checkedAt ? `Checked ${timeAgo(image.checkedAt)}` : null;
+}
+
 function StatusCell({ image }: { image: ImageItem }) {
-  const detail = image.checkError ?? (image.checkedAt ? `Checked ${timeAgo(image.checkedAt)}` : null);
+  const detail = statusDetail(image);
   const badge = <ToneBadge tone={STATUS_TONES[image.status]}>{STATUS_LABELS[image.status]}</ToneBadge>;
   if (!detail) return badge;
   return (
@@ -95,6 +102,13 @@ function ImageRow({ image }: { image: ImageItem }) {
   );
 }
 
+/** "2 updates" for a Compose project, or nothing when it has none. */
+function updateCount(images: ImageItem[], project: string): string | null {
+  const count = images.filter((image) => image.project === project && image.status === "update").length;
+  if (!count) return null;
+  return `${count} ${count === 1 ? "update" : "updates"}`;
+}
+
 /** Services of one server under their Compose project. */
 export function ImageTable({ images }: { images: ImageItem[] }) {
   const hasProjects = images.some((image) => image.project);
@@ -120,7 +134,9 @@ export function ImageTable({ images }: { images: ImageItem[] }) {
                     {image.project || "Without Compose"}
                   </span>
                 </TableCell>
-                <TableCell colSpan={2} className="hidden sm:table-cell" />
+                <TableCell colSpan={2} className="text-info hidden py-1.5 text-xs font-medium sm:table-cell">
+                  {updateCount(images, image.project)}
+                </TableCell>
               </TableRow>
             )}
             <ImageRow image={image} />

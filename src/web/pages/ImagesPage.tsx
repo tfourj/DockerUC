@@ -16,7 +16,18 @@ import { useAction } from "@/lib/mutations";
 import type { ImageItem, ImagesResponse } from "@/lib/types";
 
 const ALL = "all";
-const STATUSES: ImageStatus[] = ["update", "current", "error", "skipped", "ignored", "pinned", "local", "unknown"];
+const STATUSES: ImageStatus[] = [
+  "update",
+  "waiting",
+  "prerelease",
+  "current",
+  "error",
+  "skipped",
+  "ignored",
+  "pinned",
+  "local",
+  "unknown",
+];
 
 /** Images by server, keeping the order from the API. */
 function byServer(images: ImageItem[]) {
