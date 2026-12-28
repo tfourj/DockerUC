@@ -4,6 +4,7 @@ import { agents, backups, containers, images, servers, serviceUpdates } from "..
 import { getSettings } from "../settings";
 import { evaluateImage, newerBuild, parseImageRef, registryUrl } from "../../shared/images";
 import { compareNames } from "../../shared/sort";
+import { namesOf } from "./names";
 
 export type ContainerRow = typeof containers.$inferSelect;
 export type ImageRow = typeof images.$inferSelect;
@@ -39,7 +40,7 @@ export function serviceRows(serverId?: string) {
     eq(serviceUpdates.project, containers.project),
     eq(serviceUpdates.service, containers.service),
   );
-  return db
+  const rows = db
     .select({ container: containers, server: servers, image: images, update: serviceUpdates, agent: agents })
     .from(containers)
     .innerJoin(servers, eq(servers.id, containers.serverId))
@@ -48,6 +49,7 @@ export function serviceRows(serverId?: string) {
     .leftJoin(serviceUpdates, sameService)
     .where(serverId ? eq(containers.serverId, serverId) : undefined)
     .all();
+  return rows.map((row) => ({ ...row, container: { ...row.container, ...namesOf(row.container) } }));
 }
 
 export type ServiceRow = ReturnType<typeof serviceRows>[number];
@@ -113,8 +115,9 @@ export function listImages(serverId?: string): ImageView[] {
       (a, b) =>
         compareNames(a.serverName, b.serverName) ||
         Number(!a.project) - Number(!b.project) ||
+        compareNames(a.projectName, b.projectName) ||
         compareNames(a.project, b.project) ||
-        compareNames(a.service, b.service),
+        compareNames(a.serviceName, b.serviceName),
     );
 }
 

@@ -64,11 +64,6 @@ export function imageKey(ref: ImageRef): string | null {
   return ref.tag ? `${ref.registry}/${ref.repository}:${ref.tag}` : null;
 }
 
-/** How a service is named in lists and messages. */
-export function serviceLabel(service: { project: string; service: string }): string {
-  return service.project ? `${service.project}/${service.service}` : service.service;
-}
-
 /** Name without the Docker Hub prefixes, for example "nginx" or "ghcr.io/owner/app". */
 export function shortName(ref: Pick<ImageRef, "registry" | "repository">): string {
   if (ref.registry !== "docker.io") return `${ref.registry}/${ref.repository}`;
@@ -268,6 +263,8 @@ export const inventoryItemSchema = z.object({
   project: text(255),
   /** Compose service, or the container name without Compose. */
   service: text(255).min(1),
+  /** Name of the resource in Coolify. Agents before 0.3.1 do not send it. */
+  resourceName: text(255).optional(),
   container: text(255),
   /** Number of containers of the service. */
   replicas: z.number().int().min(1).max(10_000),

@@ -17,6 +17,8 @@ export const appSettingsSchema = z.object({
   failedChecksBeforeAlert: z.number().int().min(1).max(20).default(4),
   /** One notification for all updates instead of one per image. */
   groupUpdates: z.boolean().default(true),
+  /** Show the names of Coolify resources instead of the ids Coolify gives their projects. */
+  coolifyNames: z.boolean().default(true),
   eventRetentionDays: z.number().int().min(1).max(3650).default(90),
   time: z
     .object({

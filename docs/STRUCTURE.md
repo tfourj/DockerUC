@@ -11,6 +11,7 @@ DockerUC/
 │   ├── shared/                      Code used by both server and UI
 │   │   ├── images.ts                Image names, version tags, tag policies, update status
 │   │   ├── backups.ts               Backup modes and types
+│   │   ├── names.ts                 Names shown for services, with those from Coolify
 │   │   ├── exclude.ts               Patterns for services a server leaves out
 │   │   ├── events.ts                Event types, labels, severities, template variables
 │   │   ├── channels.ts              Notification channel types and their config fields

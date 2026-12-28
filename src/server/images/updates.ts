@@ -5,7 +5,8 @@ import { db } from "../db/client";
 import { agents, images, serviceUpdates } from "../db/schema";
 import { emitEvent } from "../events";
 import { createLogger } from "../logger";
-import { imageKey, parseImageRef, serviceLabel, tagTarget } from "../../shared/images";
+import { imageKey, parseImageRef, tagTarget } from "../../shared/images";
+import { serviceLabel } from "../../shared/names";
 import { isUpdating, serviceRows, UPDATE_TTL_MS, updatePlan, type ServiceRow, type ServiceUpdateRow } from "./view";
 
 const log = createLogger("updates");
@@ -124,13 +125,13 @@ function findService({ serverId, project, service }: ServiceId): ServiceRow | un
 
 function notifyFailure(row: ServiceRow, error: string) {
   const { container, server } = row;
-  const { project, service, image } = container;
+  const { projectName, serviceName, image } = container;
   emitEvent({
     type: "container_update_failed",
     serverId: server.id,
-    title: `Could not update ${service} on ${server.name}`,
+    title: `Could not update ${serviceName} on ${server.name}`,
     message: `${serviceLabel(container)} on ${server.name} was not updated: ${error}`,
-    data: { server: server.name, project, service, image, error },
+    data: { server: server.name, project: projectName, service: serviceName, image, error },
   });
 }
 
@@ -138,7 +139,7 @@ function updateFailed(id: ServiceId, target: string, error: string, status: "fai
   const row = findService(id);
   // A repeated attempt at the same build fails quietly.
   const known = row?.update?.notifiedTarget === target;
-  log.warn("container update failed", { service: serviceLabel(id), error, status });
+  log.warn("container update failed", { project: id.project, service: id.service, error, status });
   saveServiceUpdate(id, { status, target, error, notifiedTarget: target, changedAt: new Date() });
   if (row && !known) notifyFailure(row, error);
 }

@@ -1,13 +1,15 @@
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "../db/client";
-import { containers, images, servers } from "../db/schema";
+import { containers, images, servers, serviceUpdates } from "../db/schema";
 import { list, queueGrouped, unique } from "../event-groups";
 import { emitEvent, type EmitInput } from "../events";
-import { imageKey, imageVersion, parseImageRef, serviceLabel, shortDigest } from "../../shared/images";
+import { imageKey, imageVersion, parseImageRef, shortDigest } from "../../shared/images";
 import { isExcluded } from "../../shared/exclude";
+import { serviceLabel, withoutDeployment } from "../../shared/names";
 import { compareNames } from "../../shared/sort";
 import type { Inventory, InventoryItem } from "../../shared/images";
 import { queueImageChecks } from "./checker";
+import { namesOf } from "./names";
 
 const SOURCE_LABEL = "org.opencontainers.image.source";
 
@@ -23,6 +25,7 @@ function toRow(serverId: string, item: InventoryItem) {
     serverId,
     project: item.project,
     service: item.service,
+    resourceName: item.resourceName || null,
     container: item.container,
     replicas: item.replicas,
     state: item.state,
@@ -56,8 +59,9 @@ function updatedEvent(updates: Updated[]): EmitInput {
   const { current, latest } = versions(updates[0]!);
   const servers = unique(updates.map((u) => u.serverName)).sort(compareNames);
   const serverIds = unique(updates.map((u) => u.serverId));
-  const services = unique(updates.map((u) => u.after.service));
-  const labels = unique(updates.map((u) => serviceLabel(u.after)));
+  const names = updates.map((u) => namesOf(u.after));
+  const services = unique(names.map((name) => name.serviceName));
+  const labels = unique(names.map(serviceLabel));
   const single = serverIds.length === 1;
   const change = current === latest ? `got a new build of ${current}` : `went from ${current} to ${latest}`;
   return {
@@ -68,7 +72,7 @@ function updatedEvent(updates: Updated[]): EmitInput {
     data: {
       server: servers.join(", "),
       ...(single ? {} : { servers, serverIds }),
-      project: unique(updates.map((u) => u.after.project)).join(", "),
+      project: unique(names.map((name) => name.projectName)).join(", "),
       service: services.join(", "),
       image: after.image,
       current,
@@ -90,6 +94,25 @@ function queueUpdated(update: Updated) {
 function sameRepository(a: string, b: string): boolean {
   const [x, y] = [parseImageRef(a), parseImageRef(b)];
   return !!x && !!y && x.registry === y.registry && x.repository === y.repository;
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** Coolify renames an app with each deployment. Its settings and what was notified go on under the new name. */
+function takeOver(tx: Tx, { serverId, project, service }: Row, reported: Set<string>) {
+  const name = withoutDeployment(service);
+  if (name === null) return;
+  const ofProject = and(eq(serviceUpdates.serverId, serverId), eq(serviceUpdates.project, project));
+  const rows = tx.select().from(serviceUpdates).where(ofProject).all();
+  if (rows.some((row) => row.service === service)) return;
+  const earlier = rows.filter((row) => withoutDeployment(row.service) === name);
+  const last = earlier.sort((a, b) => compareNames(a.service, b.service)).at(-1);
+  if (!last) return;
+  const { autoUpdate, backupMode, notified } = last;
+  tx.insert(serviceUpdates).values({ serverId, project, service, autoUpdate, backupMode, notified }).run();
+  // During a deployment the old one still runs next to the new one.
+  const gone = earlier.map((row) => row.service).filter((old) => !reported.has(`${project}\n${old}`));
+  if (gone.length) tx.delete(serviceUpdates).where(and(ofProject, inArray(serviceUpdates.service, gone))).run();
 }
 
 /** Stores an agent's report: adds, updates and removes services, and has new images checked. */
@@ -118,6 +141,8 @@ export function saveInventory(serverId: string, inventory: Inventory, now = new 
   /** Digests of services that are new or run another image than before. */
   const changed = new Map<string, string[]>();
 
+  const reported = new Set(inventory.items.map((item) => `${item.project}\n${item.service}`));
+
   db.transaction((tx) => {
     for (const item of inventory.items) {
       if (isExcluded(item, server)) continue;
@@ -131,6 +156,7 @@ export function saveInventory(serverId: string, inventory: Inventory, now = new 
       }
       if (!before) {
         tx.insert(containers).values(row).onConflictDoNothing().run();
+        takeOver(tx, row, reported);
         continue;
       }
       // A version found from the registry's tags is kept as long as the image stays the same.

@@ -10,15 +10,16 @@ import { useAction } from "@/lib/mutations";
 import type { ImageItem, ImagesResponse } from "@/lib/types";
 import { useOnOpen } from "@/lib/use-on-open";
 
-type Scope = { serverId: string; serverName: string; project: string; service: string };
+type Scope = { serverId: string; serverName: string; project: string; service: string; name: string };
 
 const idOf = ({ serverId, project, service }: Scope) => JSON.stringify([serverId, project, service]);
 
 /** Compose projects, and containers without Compose, on servers that allow backups. */
 function scopesOf(images: ImageItem[]): Scope[] {
   const scopes = new Map<string, Scope>();
-  for (const { serverId, serverName, project, service, canBackup } of images) {
-    const scope = { serverId, serverName, project, service: project ? "" : service };
+  for (const { serverId, serverName, project, service, projectName, serviceName, canBackup } of images) {
+    const name = projectName || serviceName;
+    const scope = { serverId, serverName, project, service: project ? "" : service, name };
     if (canBackup) scopes.set(idOf(scope), scope);
   }
   return [...scopes.values()];
@@ -67,7 +68,7 @@ export function BackupDialog({ open, onOpenChange }: { open: boolean; onOpenChan
               <SelectContent>
                 {scopes.map((s) => (
                   <SelectItem key={idOf(s)} value={idOf(s)}>
-                    {s.project || s.service} on {s.serverName}
+                    {s.name} on {s.serverName}
                   </SelectItem>
                 ))}
               </SelectContent>

@@ -144,12 +144,19 @@ function GeneralTab({ data, onSave }: { data: SettingsResponse; onSave: (p: Part
             min={1}
             onChange={(v) => setS({ ...s, eventRetentionDays: v })}
           />
-          <div className="sm:col-span-2">
+          <div className="grid gap-4 sm:col-span-2">
             <SwitchRow label="Group updates in one notification" help="Off sends one for each image">
               <Switch
                 checked={s.groupUpdates}
                 onCheckedChange={(groupUpdates) => setS({ ...s, groupUpdates })}
                 aria-label="Group updates in one notification"
+              />
+            </SwitchRow>
+            <SwitchRow label="Coolify names" help="Shown instead of project ids, needs agent 0.3.1">
+              <Switch
+                checked={s.coolifyNames}
+                onCheckedChange={(coolifyNames) => setS({ ...s, coolifyNames })}
+                aria-label="Coolify names"
               />
             </SwitchRow>
           </div>

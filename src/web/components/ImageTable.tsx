@@ -82,7 +82,7 @@ function ImageRow({ image }: { image: ImageItem }) {
     <TableRow>
       <TableCell className="pl-6">
         <div className="flex flex-wrap items-center gap-2 font-medium">
-          {image.service}
+          <span title={image.service}>{image.serviceName}</span>
           {image.replicas > 1 && <span className="text-muted-foreground text-xs">×{image.replicas}</span>}
           {image.state !== "running" && <Badge variant="secondary">{image.state}</Badge>}
         </div>
@@ -145,7 +145,7 @@ export function ImageTable({ images }: { images: ImageItem[] }) {
                 <TableCell colSpan={3} className="text-muted-foreground py-1.5 pl-6 text-xs font-medium">
                   <span className="flex items-center gap-1.5">
                     <Layers className="size-3.5" />
-                    {image.project || "Without Compose"}
+                    <span title={image.project}>{image.projectName || "Without Compose"}</span>
                   </span>
                 </TableCell>
                 <TableCell colSpan={2} className="text-info hidden py-1.5 text-xs font-medium sm:table-cell">

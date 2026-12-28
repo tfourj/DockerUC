@@ -204,6 +204,8 @@ export const containers = sqliteTable(
     /** Compose project, empty without Compose. */
     project: text().notNull(),
     service: text().notNull(),
+    /** Name of the resource in Coolify, whose projects are random ids. */
+    resourceName: text(),
     container: text().notNull(),
     replicas: integer().notNull().default(1),
     state: text().notNull(),

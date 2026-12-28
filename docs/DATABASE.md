@@ -41,6 +41,7 @@ arch, hostname, update state, `auto_update`, and what was allowed on the machine
 | Column                      | Notes                                                       |
 | --------------------------- | ----------------------------------------------------------- |
 | `project`, `service`        | Project is empty without Compose                            |
+| `resource_name`             | Name of the resource in Coolify, null without it            |
 | `replicas`, `state`         |                                                             |
 | `image`                     | As written in the Compose file                              |
 | `image_key`                 | Row in `images`, null when there is no tag to follow        |

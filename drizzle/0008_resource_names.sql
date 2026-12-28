@@ -1,0 +1,1 @@
+ALTER TABLE `containers` ADD `resource_name` text;

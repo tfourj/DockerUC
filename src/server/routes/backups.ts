@@ -2,7 +2,7 @@ import { desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { agentHub } from "../agents/hub";
-import { deleteBackup, startBackup, startRestore } from "../backups/jobs";
+import { deleteBackup, scopeLabel, scopeName, startBackup, startRestore } from "../backups/jobs";
 import { publicStorage, removeStorage, saveStorage, storageInput } from "../backups/storage";
 import { db } from "../db/client";
 import { agents, backups } from "../db/schema";
@@ -12,7 +12,14 @@ export const backupRoutes = new Hono();
 
 backupRoutes.get("/", (c) => {
   const rows = db.select().from(backups).orderBy(desc(backups.createdAt)).all();
-  return c.json({ backups: rows.map(({ path: _, ...row }) => row), storage: publicStorage() });
+  const list = rows.map(({ path: _, ...row }) => {
+    const { serverId, update } = row;
+    const scope = serverId ? { ...row, serverId } : null;
+    const name = scope ? scopeName(scope) : scopeLabel(row);
+    const updateName = update && (scope ? scopeName(scope, update.service) : update.service);
+    return { ...row, name, updateName };
+  });
+  return c.json({ backups: list, storage: publicStorage() });
 });
 
 const startInput = z.object({

@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "../src/server/db/client";
-import { containers, events, images, servers } from "../src/server/db/schema";
+import { containers, events, images, servers, serviceUpdates } from "../src/server/db/schema";
 import { dueImages, dueRetries, lookUp, notifyFailed } from "../src/server/images/checker";
 import { flushGroups } from "../src/server/event-groups";
 import { saveInventory } from "../src/server/images/inventory";
 import { notifyDueUpdates, notifyUpdates, UPDATES_MAX_MS, UPDATES_QUIET_MS } from "../src/server/images/notify";
+import { saveServiceUpdate } from "../src/server/images/updates";
 import { imageRows, listImages } from "../src/server/images/view";
 import { updatesPerDay } from "../src/server/routes/overview";
 import type { RegistryClient } from "../src/server/registry/client";
@@ -101,6 +102,39 @@ describe("inventory", () => {
     checked({ digest: OLD });
     report([item({ imageId: NEW, digests: [NEW] })]);
     expect(listImages(serverId)[0]!.status).toBe("unknown");
+  });
+});
+
+describe("Coolify", () => {
+  const ID = "m8tsi8bvcx4f7dotlhtidm62";
+  const app = (time: string) => item({ project: ID, service: `${ID}-20261228T${time}`, resourceName: "my-app" });
+
+  test("names replace ids in lists and messages unless turned off", () => {
+    report([item({ project: ID, resourceName: "website" })]);
+    checked({ digest: NEW, version: "1.29.0" });
+    expect(listImages(serverId)).toMatchObject([{ project: ID, projectName: "website", serviceName: "nginx" }]);
+    notifyUpdates();
+    expect(eventsOf("update_available")[0]).toMatchObject({
+      message: "website/nginx: 1.27.3 → 1.29.0",
+      data: { project: "website" },
+    });
+    updateSettings({ coolifyNames: false });
+    expect(listImages(serverId)).toMatchObject([{ projectName: ID }]);
+    updateSettings({ coolifyNames: true });
+  });
+
+  test("an app keeps its settings and sent updates when a deployment renames it", () => {
+    report([app("100000")]);
+    checked({ digest: NEW, version: "1.29.0" });
+    saveServiceUpdate({ serverId, project: ID, service: app("100000").service }, { autoUpdate: false });
+    notifyUpdates();
+    report([app("100000"), app("110000")]);
+    report([app("110000")]);
+    report([app("120000")]);
+    notifyUpdates();
+    expect(eventsOf("update_available")).toHaveLength(1);
+    expect(listImages(serverId)).toMatchObject([{ service: app("120000").service, autoUpdate: false }]);
+    expect(db.select().from(serviceUpdates).where(eq(serviceUpdates.serverId, serverId)).all()).toHaveLength(1);
   });
 });
 

@@ -68,6 +68,9 @@ export type ImageItem = {
   serverName: string;
   project: string;
   service: string;
+  /** Names to show. The two above are what Docker knows. */
+  projectName: string;
+  serviceName: string;
   container: string;
   replicas: number;
   state: string;
@@ -128,6 +131,9 @@ export type Backup = {
   serverName: string;
   project: string;
   service: string;
+  /** Names to show for the project and for the service its update is for. */
+  name: string;
+  updateName: string | null;
   status: BackupStatus;
   chunks: number;
   size: number;
@@ -215,6 +221,7 @@ export type AppSettings = {
   minAgeDays: number;
   failedChecksBeforeAlert: number;
   groupUpdates: boolean;
+  coolifyNames: boolean;
   eventRetentionDays: number;
   time: TimePreferences;
   templates: Record<string, { title: string; body: string }>;

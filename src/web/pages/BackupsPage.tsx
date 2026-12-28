@@ -17,7 +17,6 @@ import { BackupDialog } from "./BackupDialog";
 
 const INVALIDATE = [["backups"], ["images"]];
 const isActive = (backup: Backup) => backup.status === "running" || backup.status === "restoring";
-const nameOf = (backup: Backup) => backup.project || backup.service;
 
 function state(backup: Backup): { tone: Tone; label: string } {
   if (backup.status === "running") return { tone: "info", label: "Backing up" };
@@ -57,7 +56,7 @@ function StatusCell({ backup }: { backup: Backup }) {
 }
 
 function BackupRow({ backup, locked }: { backup: Backup; locked: boolean }) {
-  const name = nameOf(backup);
+  const { name } = backup;
   const time = formatDateTime(backup.createdAt);
   const restore = useAction(() => api.post(`/backups/${backup.id}/restore`), {
     invalidate: INVALIDATE,
@@ -67,7 +66,7 @@ function BackupRow({ backup, locked }: { backup: Backup; locked: boolean }) {
     invalidate: INVALIDATE,
     success: "Backup deleted",
   });
-  const reason = backup.update ? `Before updating ${backup.update.service}` : "By hand";
+  const reason = backup.update ? `Before updating ${backup.updateName}` : "By hand";
   return (
     <TableRow>
       <TableCell className="pl-6">

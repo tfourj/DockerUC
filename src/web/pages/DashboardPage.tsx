@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { Activity, Boxes, CircleArrowUp, Server } from "lucide-react";
-import { serviceLabel } from "@shared/images";
+import { serviceLabel } from "@shared/names";
 import { EmptyState, StatCard, ToneBadge, type Tone } from "@/components/common";
 import { EventSummary } from "@/components/EventRow";
 import { Badge } from "@/components/ui/badge";

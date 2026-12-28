@@ -1,7 +1,8 @@
 import { emitEvent } from "../events";
 import { list, unique } from "../event-groups";
 import { getSettings } from "../settings";
-import { describeUpdate, serviceLabel, type Offer } from "../../shared/images";
+import { describeUpdate, type Offer } from "../../shared/images";
+import { serviceLabel } from "../../shared/names";
 import { compareNames } from "../../shared/sort";
 import { saveServiceUpdate } from "./updates";
 import { evaluateRow, isUpdating, serviceRows, updatePlan, type ServiceRow } from "./view";
@@ -24,7 +25,7 @@ function describe(updates: Update[], serverCount: number): string {
     return updates.map(({ row, offer }) => `${serviceLabel(row.container)}: ${describeUpdate(offer)}`).join("\n");
   }
   const lines = [...Map.groupBy(updates, change).values()].map((same) => {
-    const services = unique(same.map(({ row }) => row.container.service));
+    const services = unique(same.map(({ row }) => row.container.serviceName));
     const servers = unique(same.map(({ row }) => row.server.name));
     return `${services.join(", ")}: ${describeUpdate(same[0]!.offer)} (${servers.join(", ")})`;
   });
@@ -35,7 +36,7 @@ function emitUpdates(updates: Update[]) {
   const { row, offer } = updates[0]!;
   const servers = unique(updates.map((u) => u.row.server.name));
   const serverIds = unique(updates.map((u) => u.row.server.id));
-  const services = unique(updates.map((u) => u.row.container.service));
+  const services = unique(updates.map((u) => u.row.container.serviceName));
   const where = serverIds.length === 1 ? servers[0]! : `${serverIds.length} servers`;
   const message = describe(updates, serverIds.length);
   const single = updates.every((update) => change(update) === change(updates[0]!));
@@ -50,7 +51,7 @@ function emitUpdates(updates: Update[]) {
     data: {
       server: servers.join(", "),
       ...(serverIds.length > 1 ? { servers, serverIds } : {}),
-      project: join(updates.map((u) => u.row.container.project)),
+      project: join(updates.map((u) => u.row.container.projectName)),
       service: services.join(", "),
       image: join(updates.map((u) => u.row.container.image)),
       current: single ? offer.current : null,

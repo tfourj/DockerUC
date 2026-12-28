@@ -6,6 +6,7 @@ import { db } from "../db/client";
 import { agents, backups, containers, servers } from "../db/schema";
 import { env } from "../env";
 import { emitEvent } from "../events";
+import { namesOf } from "../images/names";
 import { isUpdating, serviceRows } from "../images/view";
 import { createLogger } from "../logger";
 import type { BackupImage, BackupSource } from "../../shared/backups";
@@ -66,6 +67,14 @@ const agentOf = (serverId: string) => db.select().from(agents).where(eq(agents.s
 function scopeRows({ serverId, project, service }: BackupScope) {
   const rows = db.select().from(containers).where(eq(containers.serverId, serverId)).all();
   return rows.filter((row) => row.project === project && (project !== "" || row.service === service));
+}
+
+/** What to call a project, or the service of it that is named. Both go by their ids once the project is gone. */
+export function scopeName(scope: BackupScope, service?: string): string {
+  const rows = scopeRows(scope);
+  const names = namesOf(rows.find((row) => row.service === service) ?? rows[0] ?? scope);
+  if (service !== undefined) return rows.some((row) => row.service === service) ? names.serviceName : service;
+  return names.projectName || names.serviceName;
 }
 
 /** Has the agent back up a project. Returns why that is not possible, or null once it was asked. */
@@ -185,13 +194,13 @@ async function removeSurplus({ serverId, project, service }: BackupRow) {
 }
 
 function notifyFailure({ serverId, serverName, project, service }: BackupRow, what: string, error: string) {
-  const label = scopeLabel({ project, service });
+  const label = serverId ? scopeName({ serverId, project, service }) : scopeLabel({ project, service });
   emitEvent({
     type: "backup_failed",
     serverId,
     title: `Could not ${what} ${label} on ${serverName}`,
     message: `Could not ${what} ${label} on ${serverName}: ${error}`,
-    data: { server: serverName, project, service, error },
+    data: { server: serverName, project: project && label, service: service && label, error },
   });
 }
 

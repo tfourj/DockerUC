@@ -112,8 +112,8 @@ function ControlItems({ image }: { image: ImageItem }) {
     const work = control.mutateAsync(action);
     // The menu is closed by then, so the message has to show that something happens.
     toast.promise(work, {
-      loading: `${{ start: "Starting", stop: "Stopping", restart: "Restarting" }[action]} ${image.service}`,
-      success: `${CONTROL_DONE[action]} ${image.service} on ${image.serverName}`,
+      loading: `${{ start: "Starting", stop: "Stopping", restart: "Restarting" }[action]} ${image.serviceName}`,
+      success: `${CONTROL_DONE[action]} ${image.serviceName} on ${image.serverName}`,
       error: (error) => (error instanceof Error ? error.message : String(error)),
       finally: () => void queryClient.invalidateQueries({ queryKey: ["images"] }),
     });
@@ -146,7 +146,7 @@ function ControlItems({ image }: { image: ImageItem }) {
 function VersionItem({ image, version, onClosed }: { image: ImageItem; version: string; onClosed: () => void }) {
   const install = useAction(() => api.post(`/images/${image.id}/version`, { tag: version }), {
     invalidate: [["images"], ["servers"], ["overview"]],
-    success: `Updating ${image.service} on ${image.serverName} to ${version}`,
+    success: `Updating ${image.serviceName} on ${image.serverName} to ${version}`,
   });
   const compose = image.project ? ", also in the compose file" : "";
   return (
@@ -158,7 +158,7 @@ function VersionItem({ image, version, onClosed }: { image: ImageItem; version: 
           <span className="truncate">Update to {version}</span>
         </DropdownMenuItem>
       }
-      title={`Update ${image.service} to ${version}?`}
+      title={`Update ${image.serviceName} to ${version}?`}
       description={
         `This changes the version from ${image.tag} to ${version}${compose}. ` +
         "Read its release notes first: once it changed its data, going back can need a backup."
@@ -189,7 +189,7 @@ export function ImageMenu({ image }: { image: ImageItem }) {
   const change = useAction((set: ImageSettings) => api.patch("/images/settings", { key, ...set }), { invalidate });
   const update = useAction(() => api.post(`/images/${image.id}/update`), {
     invalidate,
-    success: `Updating ${image.service} on ${image.serverName}`,
+    success: `Updating ${image.serviceName} on ${image.serverName}`,
   });
   const autoUpdate = useAction(
     (enabled: boolean | null) => api.patch(`/images/${image.id}/auto-update`, { enabled }),
@@ -209,7 +209,7 @@ export function ImageMenu({ image }: { image: ImageItem }) {
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="size-8" aria-label={`Actions for ${image.service}`}>
+        <Button variant="ghost" size="icon" className="size-8" aria-label={`Actions for ${image.serviceName}`}>
           <MoreHorizontal />
         </Button>
       </DropdownMenuTrigger>
@@ -301,7 +301,7 @@ export function ImageMenu({ image }: { image: ImageItem }) {
             </DropdownMenuItem>
             {image.project && (
               <DropdownMenuItem onClick={() => exclude.mutate({ containers: [image.project] })}>
-                Project {image.project}
+                Project {image.projectName}
               </DropdownMenuItem>
             )}
             <DropdownMenuItem onClick={() => exclude.mutate({ images: [imagePattern(image.image)] })}>
