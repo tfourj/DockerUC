@@ -1,3 +1,4 @@
+import { isNewerVersion } from "../src/shared/version";
 import { describe, expect, test } from "bun:test";
 import pkg from "../package.json";
 import { buildCommit, buildVersion } from "../src/server/build-info";
@@ -53,4 +54,9 @@ describe("buildCommit", () => {
   test("shows the version without a commit", () => {
     expect(buildCommit({}, git(null), "1.2.3")).toBeNull();
   });
+});
+
+test("a dev build is not offered releases", () => {
+  expect(isNewerVersion("0.1.0", "dev")).toBe(false);
+  expect(isNewerVersion("0.2.0", "0.1.0")).toBe(true);
 });

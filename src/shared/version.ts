@@ -9,7 +9,8 @@ export function parseVersion(value: string | null | undefined): [number, number,
 export function isNewerVersion(candidate: string | null | undefined, current: string | null | undefined): boolean {
   const a = parseVersion(candidate);
   const b = parseVersion(current);
-  if (!a) return false;
+  // Builds of main have no version to compare.
+  if (!a || current === "dev") return false;
   if (!b) return true;
   for (let i = 0; i < 3; i++) {
     if (a[i] !== b[i]) return a[i] > b[i];
