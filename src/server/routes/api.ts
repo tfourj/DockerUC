@@ -1,0 +1,25 @@
+import { Hono } from "hono";
+import { requireSession, type AuthVars } from "../auth/middleware";
+import { channelRoutes } from "./channels";
+import { eventRoutes } from "./events";
+import { imageRoutes } from "./images";
+import { logRoutes } from "./logs";
+import { overviewRoutes } from "./overview";
+import { registryRoutes } from "./registries";
+import { securityRoutes } from "./security";
+import { serverRoutes } from "./servers";
+import { settingsRoutes } from "./settings";
+
+/** Authenticated API used by the web UI. */
+export const apiRoutes = new Hono<AuthVars>();
+
+apiRoutes.use("*", requireSession);
+apiRoutes.route("/overview", overviewRoutes);
+apiRoutes.route("/servers", serverRoutes);
+apiRoutes.route("/images", imageRoutes);
+apiRoutes.route("/registries", registryRoutes);
+apiRoutes.route("/events", eventRoutes);
+apiRoutes.route("/channels", channelRoutes);
+apiRoutes.route("/settings", settingsRoutes);
+apiRoutes.route("/security", securityRoutes);
+apiRoutes.route("/logs", logRoutes);
