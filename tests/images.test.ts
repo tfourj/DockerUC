@@ -120,7 +120,7 @@ describe("update decision", () => {
     digest: DIGEST,
     version: "1.27.3",
     newestTag: null,
-    error: null,
+    failing: false,
     checkedAt: new Date(),
     ignored: false,
     skippedTarget: null,
@@ -173,6 +173,7 @@ describe("update decision", () => {
     expect(evaluateImage({ ...installed, image: `nginx@${DIGEST}`, tag: null }, null).status).toBe("pinned");
     expect(evaluateImage(installed, null).status).toBe("unknown");
     expect(evaluateImage(installed, { ...remote, ignored: true, digest: NEWER }).status).toBe("ignored");
-    expect(evaluateImage(installed, { ...remote, digest: null, error: "x" }).status).toBe("error");
+    expect(evaluateImage(installed, { ...remote, failing: true }).status).toBe("error");
+    expect(evaluateImage(installed, { ...remote, digest: null }).status).toBe("unknown");
   });
 });

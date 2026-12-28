@@ -298,7 +298,8 @@ export type RemoteImage = {
   digest: string | null;
   version: string | null;
   newestTag: string | null;
-  error: string | null;
+  /** Too many checks in a row failed. A single failure keeps the last known state. */
+  failing: boolean;
   checkedAt: Date | string | null;
   ignored: boolean;
   /** An update the user chose to skip. */
@@ -315,7 +316,7 @@ export type RemoteImage = {
 /**
  * update: something newer exists. waiting: it is not old enough yet. prerelease: the tag moved to a pre-release.
  * pinned: only a digest is given. local: built on the server.
- * unknown: not checked yet. error: the registry could not be read.
+ * unknown: not checked yet. error: the registry could not be read several times in a row.
  */
 export type ImageStatus =
   | "update"
@@ -382,7 +383,8 @@ export function evaluateImage(
     if (unwanted && !isPrerelease(installed.version)) return result("prerelease", extra);
     return found(extra, remote.digestSince);
   }
-  if (remote.error) return result("error");
+  if (remote.failing) return result("error");
+  if (!remote.digest) return result("unknown");
   return result("current", { latest: remote.version ?? current });
 }
 

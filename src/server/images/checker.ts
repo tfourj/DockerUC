@@ -16,8 +16,8 @@ const CONCURRENCY = 4;
 const TICK_MS = 60_000;
 /** Reports from several agents often arrive together. */
 const QUEUE_DELAY_MS = 2_000;
-/** A failing image is reported once after this many failed checks in a row. */
-const FAILURES_BEFORE_EVENT = 3;
+/** Registries often fail for a short time, so a failed check is tried again before it is reported. */
+const RETRY_MS = [15 * 60_000, 3600_000, 3 * 3600_000];
 
 const client = new RegistryClient(registryAuth);
 
@@ -97,7 +97,10 @@ function nameInstalled(row: ImageRow, { digest, version }: Remote) {
   }
 }
 
-async function checkImage(row: ImageRow) {
+type FailedCheck = { key: string; error: string };
+
+/** Returns the failure if it is the one that makes the image count as failing. */
+async function checkImage(row: ImageRow): Promise<FailedCheck | null> {
   const policy = row.policy ?? getSettings().tagPolicy;
   try {
     const remote = await lookUp(row, policy);
@@ -106,6 +109,7 @@ async function checkImage(row: ImageRow) {
       .where(eq(images.key, row.key))
       .run();
     nameInstalled(row, remote);
+    return null;
   } catch (error) {
     const message = reason(error);
     const failures = row.failures + 1;
@@ -114,15 +118,26 @@ async function checkImage(row: ImageRow) {
       .set({ checkedAt: new Date(), error: message, failures })
       .where(eq(images.key, row.key))
       .run();
-    if (failures === FAILURES_BEFORE_EVENT) {
-      emitEvent({
-        type: "image_check_failed",
-        title: `Could not check ${row.key}`,
-        message: `Could not check ${row.key}: ${message}`,
-        data: { image: row.key, error: message },
-      });
-    }
+    return failures === getSettings().failedChecksBeforeAlert ? { key: row.key, error: message } : null;
   }
+}
+
+/** One notification for all images, since an unreachable registry fails for every image it has. */
+export function notifyFailed(failed: FailedCheck[]) {
+  const [first] = failed;
+  if (!first) return;
+  const single = failed.length === 1;
+  const lines = failed.map(({ key, error }) => `${key}: ${error}`).sort();
+  emitEvent({
+    type: "image_check_failed",
+    title: single ? `Could not check ${first.key}` : `Could not check ${failed.length} images`,
+    message: single ? `Could not check ${lines[0]}` : lines.join("\n"),
+    data: {
+      image: failed.map((f) => f.key).join(", "),
+      error: [...new Set(failed.map((f) => f.error))].join(", "),
+      count: failed.length,
+    },
+  });
 }
 
 const progress = { total: 0, done: 0 };
@@ -143,16 +158,20 @@ export function checkImages(keys: string[], opts: { onlyNew?: boolean } = {}): P
   queue = queue
     .then(async () => {
       const pending = [...keys];
+      const failed: FailedCheck[] = [];
       const worker = async () => {
         for (let key = pending.pop(); key !== undefined; key = pending.pop()) {
           // Read now: the settings may have changed while earlier images were looked up.
           const [row] = imageRows([key]);
-          if (row && !row.ignored && !(opts.onlyNew && row.checkedAt)) await checkImage(row);
+          const wanted = row && !row.ignored && !(opts.onlyNew && row.checkedAt);
+          const failure = wanted ? await checkImage(row) : null;
+          if (failure) failed.push(failure);
           progress.done++;
         }
       };
       await Promise.all(Array.from({ length: CONCURRENCY }, worker));
       notifyUpdates(keys);
+      notifyFailed(failed);
     })
     .catch((error) => log.error("image check run failed", { error }))
     .finally(() => {
@@ -186,13 +205,31 @@ export function dueImages(rows: Pick<ImageRow, "key" | "checkedAt">[], intervalM
   return rows.filter((row) => age(row) >= intervalMs / 2).map((row) => row.key);
 }
 
+/** Images whose last check failed and that are tried again ahead of schedule. */
+export function dueRetries(
+  rows: Pick<ImageRow, "key" | "checkedAt" | "failures">[],
+  failuresBeforeAlert: number,
+  now = Date.now(),
+): string[] {
+  return rows
+    .filter(({ checkedAt, failures }) => {
+      if (!checkedAt || failures === 0 || failures >= failuresBeforeAlert) return false;
+      return now - checkedAt.getTime() >= RETRY_MS[Math.min(failures, RETRY_MS.length) - 1]!;
+    })
+    .map((row) => row.key);
+}
+
 function tick() {
   if (checkProgress().running) return;
   // Updates that waited long enough since the last check.
   notifyUpdates(usedImageKeys());
   const rows = imageRows(usedImageKeys()).filter((row) => !row.ignored);
-  const due = dueImages(rows, getSettings().imageCheckMinutes * 60_000);
-  if (due.length) void checkImages(due);
+  const { imageCheckMinutes, failedChecksBeforeAlert } = getSettings();
+  const due = new Set([
+    ...dueImages(rows, imageCheckMinutes * 60_000),
+    ...dueRetries(rows, failedChecksBeforeAlert),
+  ]);
+  if (due.size) void checkImages([...due]);
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;

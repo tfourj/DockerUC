@@ -13,6 +13,8 @@ export const appSettingsSchema = z.object({
   tagPolicy: z.enum(TAG_POLICIES).default("major"),
   /** Days without a newer release before an update is reported, unless an image overrides it. */
   minAgeDays: z.number().int().min(0).max(MAX_AGE_DAYS).default(1),
+  /** Failed checks in a row before an image counts as failing and is notified. */
+  failedChecksBeforeAlert: z.number().int().min(1).max(20).default(4),
   /** One notification per server instead of one per image. */
   groupUpdates: z.boolean().default(true),
   eventRetentionDays: z.number().int().min(1).max(3650).default(90),

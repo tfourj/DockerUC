@@ -139,6 +139,7 @@ export type AppSettings = {
   imageCheckMinutes: number;
   tagPolicy: TagPolicy;
   minAgeDays: number;
+  failedChecksBeforeAlert: number;
   groupUpdates: boolean;
   eventRetentionDays: number;
   time: TimePreferences;

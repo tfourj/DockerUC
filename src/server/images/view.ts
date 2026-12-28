@@ -9,7 +9,12 @@ export type ContainerRow = typeof containers.$inferSelect;
 export type ImageRow = typeof images.$inferSelect;
 
 export function evaluateRow(container: ContainerRow, image: ImageRow | null) {
-  const remote = image && { ...image, minAgeDays: image.minAgeDays ?? getSettings().minAgeDays };
+  const { minAgeDays, failedChecksBeforeAlert } = getSettings();
+  const remote = image && {
+    ...image,
+    minAgeDays: image.minAgeDays ?? minAgeDays,
+    failing: image.failures >= failedChecksBeforeAlert,
+  };
   return evaluateImage(container, remote);
 }
 

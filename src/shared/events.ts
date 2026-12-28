@@ -54,6 +54,7 @@ export const DEFAULT_EVENT_SEVERITY: Record<EventType, Severity> = {
 /** Events a new channel subscribes to by default. Noisy connection events and sign-ins are opt-in. */
 export const DEFAULT_CHANNEL_EVENTS: EventType[] = [
   "update_available",
+  "image_check_failed",
   "docker_unreachable",
   "docker_recovered",
   "agent_disconnected",

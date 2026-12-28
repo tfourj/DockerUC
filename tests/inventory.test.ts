@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "../src/server/db/client";
 import { containers, events, images, servers } from "../src/server/db/schema";
-import { dueImages, lookUp } from "../src/server/images/checker";
+import { dueImages, dueRetries, lookUp, notifyFailed } from "../src/server/images/checker";
 import { saveInventory } from "../src/server/images/inventory";
 import { notifyUpdates } from "../src/server/images/notify";
 import { imageRows, listImages } from "../src/server/images/view";
@@ -195,6 +195,35 @@ describe("image checks", () => {
     ];
     expect(dueImages(rows, 60 * 60_000, 1_000_000_000)).toEqual(["a", "b"]);
     expect(dueImages(rows.slice(1), 60 * 60_000, 1_000_000_000)).toEqual([]);
+  });
+
+  test("a failed check is repeated soon, until it counts as failing", () => {
+    const row = (failures: number, minutes: number) => [
+      { key: "a", failures, checkedAt: new Date(1_000_000_000 - minutes * 60_000) },
+    ];
+    expect(dueRetries(row(0, 999), 4, 1_000_000_000)).toEqual([]);
+    expect(dueRetries(row(1, 14), 4, 1_000_000_000)).toEqual([]);
+    expect(dueRetries(row(1, 15), 4, 1_000_000_000)).toEqual(["a"]);
+    expect(dueRetries(row(3, 179), 4, 1_000_000_000)).toEqual([]);
+    expect(dueRetries(row(3, 180), 4, 1_000_000_000)).toEqual(["a"]);
+    expect(dueRetries(row(4, 999), 4, 1_000_000_000)).toEqual([]);
+  });
+
+  test("a few failures keep the last known state", () => {
+    report([item()]);
+    checked({ digest: OLD, version: "1.27.3", error: "could not connect", failures: 3 });
+    expect(listImages(serverId)[0]!.status).toBe("current");
+    checked({ failures: 4 });
+    expect(listImages(serverId)[0]!.status).toBe("error");
+  });
+
+  test("a registry outage is one notification", () => {
+    const all = () => db.select().from(events).where(eq(events.type, "image_check_failed")).all();
+    const before = all().length;
+    notifyFailed([]);
+    notifyFailed(["a", "b"].map((key) => ({ key, error: "could not connect" })));
+    expect(all().length).toBe(before + 1);
+    expect(all().at(-1)).toMatchObject({ title: "Could not check 2 images", data: { error: "could not connect" } });
   });
 
   test("unused images disappear with their server", () => {
