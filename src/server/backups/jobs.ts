@@ -105,6 +105,7 @@ export function startBackup(scope: BackupScope, { stop, folders, update = null }
 export function startRestore(backup: BackupRow): string | null {
   const { id, serverId, project, service, chunks, images } = backup;
   if (backup.status !== "done" || !chunks) return "this backup cannot be restored";
+  if (!backup.sources.length) return "it holds no data, only the compose files";
   if (!serverId) return "the server of this backup was removed";
   const agent = agentOf(serverId);
   const error = blocked(serverId, agent);
@@ -237,6 +238,8 @@ function finishRestore(row: BackupRow, error: string | null) {
 const reportSchema = z.object({
   sources: z.array(z.object({ kind: z.enum(["volume", "folder"]), name: z.string() })).max(1000),
   skipped: z.array(z.string()).max(1000),
+  // Agents before 0.3.2 do not save them.
+  files: z.array(z.string()).max(1000).default([]),
   chunks: z.number().int().min(0),
   size: z.number().int().min(0),
 });
@@ -244,11 +247,11 @@ const reportSchema = z.object({
 function finishBackup(row: BackupRow, result: unknown) {
   const parsed = reportSchema.safeParse(result);
   if (!parsed.success) return failBackup(row, "the agent sent an invalid report", true);
-  const { chunks, size, skipped } = parsed.data;
+  const { chunks, size, skipped, files } = parsed.data;
   const sources: BackupSource[] = parsed.data.sources;
   const backup = db
     .update(backups)
-    .set({ status: "done", sources, skipped, chunks, size, finishedAt: new Date() })
+    .set({ status: "done", sources, skipped, files, chunks, size, finishedAt: new Date() })
     .where(eq(backups.id, row.id))
     .returning()
     .get();

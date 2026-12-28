@@ -73,6 +73,7 @@ updates already notified. Kept when the service is gone for a while, so each upd
 | `status`                   | `running`, `done`, `failed` or `restoring`                   |
 | `path`, `chunks`, `size`   | Folder in the storage and the objects in it                  |
 | `sources`, `skipped`       | Volumes and folders that were saved or left out              |
+| `files`                    | Paths of the compose files and `.env` files in it            |
 | `images`                   | Builds the services ran, for a restore                       |
 | `update`                   | Update that waited for it, null when made by hand            |
 | `restored_at`, `restore_error` | Last restore                                             |

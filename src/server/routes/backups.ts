@@ -2,8 +2,10 @@ import { desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { agentHub } from "../agents/hub";
-import { deleteBackup, scopeLabel, scopeName, startBackup, startRestore } from "../backups/jobs";
-import { publicStorage, removeStorage, saveStorage, storageInput } from "../backups/storage";
+import { backupKey, deleteBackup, scopeLabel, scopeName, startBackup, startRestore } from "../backups/jobs";
+import { readFiles } from "../backups/files";
+import { download } from "../backups/objects";
+import { getStorage, publicStorage, removeStorage, saveStorage, storageInput } from "../backups/storage";
 import { startVerify, verifyProgress } from "../backups/verify";
 import { db } from "../db/client";
 import { agents, backups } from "../db/schema";
@@ -66,6 +68,21 @@ backupRoutes.post("/:id/verify", (c) => {
   if (!backup) return c.json({ error: "not found" }, 404);
   const error = startVerify(backup);
   return error ? c.json({ error }, 409) : c.json({ ok: true });
+});
+
+/** The compose files in a backup. They hold passwords, so they are only read when asked for. */
+backupRoutes.get("/:id/files", async (c) => {
+  const backup = findBackup(c.req.param("id"));
+  if (!backup) return c.json({ error: "not found" }, 404);
+  if (!backup.files.length || !backup.chunks) return c.json({ error: "no compose files were saved" }, 404);
+  if (!getStorage()) return c.json({ error: "no backup storage is set up" }, 409);
+  c.header("Cache-Control", "no-store");
+  try {
+    const files = await readFiles(backupKey(backup.id), backup.chunks, (index) => download(backup, index));
+    return c.json({ files });
+  } catch (error) {
+    return c.json({ error: `The compose files could not be read: ${errorMessage(error)}` }, 502);
+  }
 });
 
 backupRoutes.delete("/:id", async (c) => {

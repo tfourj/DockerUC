@@ -71,6 +71,13 @@
       "when": 1798495468007,
       "tag": "0009_verify_backups",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1798496478614,
+      "tag": "0010_backup_files",
+      "breakpoints": true
     }
   ]
 }

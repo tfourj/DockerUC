@@ -277,6 +277,8 @@ export const backups = sqliteTable(
     sources: text({ mode: "json" }).$type<BackupSource[]>().notNull().default([]),
     /** Mounts with data that were left out. */
     skipped: text({ mode: "json" }).$type<string[]>().notNull().default([]),
+    /** Paths of the compose files and .env files in it. */
+    files: text({ mode: "json" }).$type<string[]>().notNull().default([]),
     /** Builds the services ran, which a restore brings back. */
     images: text({ mode: "json" }).$type<BackupImage[]>().notNull(),
     /** The update that waits for this backup, null when it was made by hand. */

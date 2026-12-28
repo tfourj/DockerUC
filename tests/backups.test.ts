@@ -286,17 +286,16 @@ describe("verifying a backup", () => {
   };
 
   /** Uploads a backup of 100 kB in two objects. */
-  async function upload() {
+  async function upload(zip = gzipSync(randomBytes(50_000).toString("hex")), report: object = {}) {
     await backupRoutes.request("/", post({ serverId, project: "web", service: "" }));
     const { id, payload } = agent.receive();
     const { key, links: targets } = links(payload.id).payload!;
-    const zip = gzipSync(randomBytes(50_000).toString("hex"));
     const parts = [zip.subarray(0, 30_000), zip.subarray(30_000)];
     for (const [i, part] of parts.entries()) {
       const body = seal(Buffer.from(key, "base64url"), part, i, i === 1);
       await fetch(targets[i]!, { method: "PUT", body: new Uint8Array(body) });
     }
-    agent.send({ type: "ack", id, ok: true, result: { ...done, chunks: 2 } });
+    agent.send({ type: "ack", id, ok: true, result: { ...done, chunks: 2, ...report } });
     return payload.id as string;
   }
 
@@ -334,6 +333,46 @@ describe("verifying a backup", () => {
     expect(eventsOf("backup_failed")).toHaveLength(2);
     objects.set(second, b);
     expect(await verify(id)).toMatchObject({ verifyResult: "ok" });
+  });
+
+  /** An archive as the agent writes it, followed by data that does not compress. */
+  function archive(entries: Record<string, string>) {
+    const all = { ...entries, "0/data": randomBytes(50_000).toString("hex") };
+    const parts = Object.entries(all).flatMap(([name, text]) => {
+      const header = Buffer.alloc(512);
+      header.write(name);
+      header.write(Buffer.byteLength(text).toString(8).padStart(11, "0"), 124);
+      const body = Buffer.alloc(Math.ceil(Buffer.byteLength(text) / 512) * 512);
+      body.write(text);
+      return [header, body];
+    });
+    return gzipSync(Buffer.concat(parts));
+  }
+
+  test("compose files are read from the start of a backup", async () => {
+    const [path, content] = ["/srv/web/compose.yml", "services: {} # ž"];
+    const file = { path, data: Buffer.from(content).toString("base64") };
+    const zip = archive({ "sources.json": "[]", "compose.json": JSON.stringify([file]) });
+    const id = await upload(zip, { files: [path] });
+    expect(list()[0]!.files).toEqual([path]);
+    // The rest of the backup is not needed.
+    objects.delete([...objects.keys()][1]!);
+    const response = await backupRoutes.request(`/${id}/files`);
+    expect(await response.json()).toEqual({ files: [{ path, content }] });
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    objects.set([...objects.keys()][0]!, randomBytes(100));
+    expect((await backupRoutes.request(`/${id}/files`)).status).toBe(502);
+  });
+
+  test("backups of older agents have no compose files", async () => {
+    const id = await upload(archive({ "sources.json": "[]" }));
+    expect(list()[0]!.files).toEqual([]);
+    expect((await backupRoutes.request(`/${id}/files`)).status).toBe(404);
+  });
+
+  test("compose files alone are kept but not restored", async () => {
+    const id = await upload(undefined, { sources: [], files: ["/srv/web/compose.yml"] });
+    expect((await backupRoutes.request(`/${id}/restore`, post())).status).toBe(409);
   });
 
   test("a storage that does not answer does not make it damaged", async () => {

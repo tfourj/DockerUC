@@ -1,0 +1,1 @@
+ALTER TABLE `backups` ADD `files` text DEFAULT '[]' NOT NULL;
