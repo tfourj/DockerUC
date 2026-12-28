@@ -1,0 +1,73 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import { db } from "../src/server/db/client";
+import { images, registries, servers } from "../src/server/db/schema";
+import { saveInventory } from "../src/server/images/inventory";
+import { apiRoutes } from "../src/server/routes/api";
+import { imageRoutes } from "../src/server/routes/images";
+import { overviewRoutes } from "../src/server/routes/overview";
+import { registryRoutes } from "../src/server/routes/registries";
+import { serverRoutes } from "../src/server/routes/servers";
+
+const json = (method: string, body: unknown) => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+beforeEach(() => {
+  db.delete(servers).run();
+  db.delete(images).run();
+  db.delete(registries).run();
+});
+
+describe("api", () => {
+  test("every route needs a session", async () => {
+    for (const path of ["/overview", "/servers", "/images", "/registries", "/events", "/channels", "/settings"]) {
+      expect((await apiRoutes.request(path)).status).toBe(401);
+    }
+  });
+
+  test("a server can be added, gets install instructions and is removed", async () => {
+    const created = await serverRoutes.request("/", json("POST", { name: "nas" }));
+    expect(created.status).toBe(201);
+    const { server } = (await created.json()) as { server: { id: string } };
+    const enroll = await serverRoutes.request(`/${server.id}/enroll`, { method: "POST" });
+    const { command, compose } = (await enroll.json()) as { command: string; compose: string };
+    expect(command).toContain("--server http://localhost:4322 --token ");
+    expect(compose).toContain("/var/run/docker.sock");
+    expect((await serverRoutes.request(`/${server.id}`, { method: "DELETE" })).status).toBe(200);
+    expect(((await (await serverRoutes.request("/")).json()) as { servers: unknown[] }).servers).toEqual([]);
+  });
+
+  test("registry passwords are kept but never returned, and dropped for another host", async () => {
+    const body = { host: "https://GHCR.io/", username: "me", password: "pass" };
+    const created = await registryRoutes.request("/", json("POST", body));
+    const { registry } = (await created.json()) as { registry: { id: string } };
+    expect(registry).toMatchObject({ host: "ghcr.io", hasPassword: true });
+    expect(JSON.stringify(registry)).not.toContain("passwordEnc");
+    expect((await registryRoutes.request("/", json("POST", body))).status).toBe(409);
+
+    const put = async (values: object) =>
+      (await registryRoutes.request(`/${registry.id}`, json("PUT", values))).json() as Promise<object>;
+    expect(await put({ host: "ghcr.io", username: "you" })).toMatchObject({ registry: { hasPassword: true } });
+    expect(await put({ host: "quay.io", username: "you" })).toMatchObject({ registry: { hasPassword: false } });
+  });
+
+  test("image settings and overview", async () => {
+    const { id } = db.insert(servers).values({ name: "nas" }).returning().get();
+    const digest = `sha256:${"a".repeat(64)}`;
+    const service = { project: "web", service: "app", container: "app", replicas: 1, state: "running" };
+    const image = { image: "registry.invalid/app:1.0", imageId: digest, digests: [digest], labels: {}, env: {} };
+    saveInventory(id, { dockerVersion: "29", error: "", items: [{ ...service, ...image, createdAt: "" }] });
+
+    const key = "registry.invalid/app:1.0";
+    expect((await imageRoutes.request("/settings", json("PATCH", { key, ignored: true }))).status).toBe(200);
+    expect((await imageRoutes.request("/settings", json("PATCH", { key: "x", ignored: true }))).status).toBe(404);
+    const list = (await (await imageRoutes.request("/")).json()) as { images: { status: string }[] };
+    expect(list.images).toMatchObject([{ status: "ignored", serverName: "nas" }]);
+
+    const overview = (await (await overviewRoutes.request("/")).json()) as { history: unknown[] };
+    expect(overview).toMatchObject({ counts: { services: 1, projects: 1 }, updates: [] });
+    expect(overview.history.length).toBe(30);
+  });
+});

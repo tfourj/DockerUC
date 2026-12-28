@@ -1,0 +1,155 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import { db } from "../src/server/db/client";
+import { containers, events, images, servers } from "../src/server/db/schema";
+import { dueImages, lookUp } from "../src/server/images/checker";
+import { saveInventory } from "../src/server/images/inventory";
+import { notifyUpdates } from "../src/server/images/notify";
+import { imageRows, listImages } from "../src/server/images/view";
+import type { RegistryClient } from "../src/server/registry/client";
+import { updateSettings } from "../src/server/settings";
+import type { InventoryItem } from "../src/shared/images";
+
+const OLD = `sha256:${"a".repeat(64)}`;
+const NEW = `sha256:${"b".repeat(64)}`;
+const KEY = "docker.io/library/nginx:latest";
+
+function item(partial: Partial<InventoryItem> = {}): InventoryItem {
+  return {
+    project: "web",
+    service: "nginx",
+    container: "web-nginx-1",
+    replicas: 1,
+    state: "running",
+    image: "nginx",
+    imageId: OLD,
+    digests: [OLD],
+    labels: {},
+    env: { NGINX_VERSION: "1.27.3" },
+    createdAt: "2026-01-01T00:00:00Z",
+    ...partial,
+  };
+}
+
+let serverId: string;
+const report = (items: InventoryItem[]) => saveInventory(serverId, { dockerVersion: "29.0.0", error: "", items });
+const eventsOf = (type: string) =>
+  db.select().from(events).where(eq(events.serverId, serverId)).all().filter((e) => e.type === type);
+/** Pretends the registry was asked. */
+const checked = (set: Partial<typeof images.$inferInsert>) =>
+  db.update(images).set({ checkedAt: new Date(), ...set }).where(eq(images.key, KEY)).run();
+
+beforeEach(() => {
+  db.delete(images).run();
+  db.delete(servers).run();
+  serverId = db.insert(servers).values({ name: "nas" }).returning().get().id;
+  updateSettings({ groupUpdates: true });
+});
+
+describe("inventory", () => {
+  test("adds, changes and removes services", () => {
+    report([item(), item({ service: "db", image: "postgres:16" })]);
+    expect(listImages(serverId).map((i) => i.service)).toEqual(["db", "nginx"]);
+    report([item({ state: "exited" })]);
+    expect(listImages(serverId)).toMatchObject([{ service: "nginx", state: "exited", current: "1.27.3" }]);
+  });
+
+  test("keeps the last report while Docker is unreachable and tells once", () => {
+    report([item()]);
+    for (let i = 0; i < 2; i++) saveInventory(serverId, { dockerVersion: "", error: "permission denied", items: [] });
+    expect(listImages(serverId).length).toBe(1);
+    expect(eventsOf("docker_unreachable").length).toBe(1);
+    report([item()]);
+    expect(eventsOf("docker_recovered").length).toBe(1);
+  });
+
+  test("an update is reported, a switch to another image is not", () => {
+    report([item()]);
+    report([item({ imageId: NEW, digests: [NEW], env: { NGINX_VERSION: "1.29.0" } })]);
+    expect(eventsOf("image_updated").map((e) => e.message)).toEqual(["web/nginx on nas went from 1.27.3 to 1.29.0"]);
+    report([item({ image: "caddy:2", imageId: OLD, digests: [OLD] })]);
+    expect(eventsOf("image_updated").length).toBe(1);
+  });
+
+  test("a server that pulled a build newer than the last check is not shown as outdated", () => {
+    report([item()]);
+    checked({ digest: OLD });
+    report([item({ imageId: NEW, digests: [NEW] })]);
+    expect(listImages(serverId)[0]!.status).toBe("unknown");
+  });
+});
+
+describe("update notifications", () => {
+  test("each update is sent once and grouped by server", () => {
+    report([item(), item({ service: "proxy" })]);
+    checked({ digest: NEW, version: "1.29.0" });
+    notifyUpdates([KEY]);
+    notifyUpdates([KEY]);
+    const sent = eventsOf("update_available");
+    expect(sent.length).toBe(1);
+    expect(sent[0]!.title).toBe("2 updates on nas");
+    expect(sent[0]!.message).toBe("web/nginx: 1.27.3 → 1.29.0\nweb/proxy: 1.27.3 → 1.29.0");
+
+    checked({ digest: `sha256:${"c".repeat(64)}`, version: "1.29.1" });
+    notifyUpdates([KEY]);
+    expect(eventsOf("update_available").length).toBe(2);
+  });
+
+  test("skipped and ignored updates are not sent", () => {
+    report([item()]);
+    checked({ digest: NEW, skippedTarget: NEW });
+    notifyUpdates([KEY]);
+    checked({ skippedTarget: null, ignored: true });
+    notifyUpdates([KEY]);
+    expect(eventsOf("update_available")).toEqual([]);
+  });
+});
+
+describe("image checks", () => {
+  const registry = (digest: string, calls: string[] = []) =>
+    ({
+      digest: async () => digest,
+      meta: async () => {
+        calls.push("meta");
+        return { labels: {}, env: { NGINX_VERSION: "1.29.0" }, createdAt: null };
+      },
+      tags: async () => {
+        calls.push("tags");
+        return ["1.27.3", "1.28.0"];
+      },
+    }) as unknown as RegistryClient;
+
+  test("reads the version from a server that runs the build, else from the registry", async () => {
+    report([item()]);
+    const [row] = imageRows([KEY]);
+    const calls: string[] = [];
+    expect(await lookUp(row!, "minor", registry(OLD, calls))).toMatchObject({ version: "1.27.3", newestTag: null });
+    expect(calls).toEqual([]);
+    expect(await lookUp(row!, "minor", registry(NEW, calls))).toMatchObject({ digest: NEW, version: "1.29.0" });
+    expect(calls).toEqual(["meta"]);
+  });
+
+  test("lists tags only for version tags", async () => {
+    report([item({ image: "nginx:1.27.3" })]);
+    const [row] = imageRows(["docker.io/library/nginx:1.27.3"]);
+    expect((await lookUp(row!, "minor", registry(OLD))).newestTag).toBe("1.28.0");
+    expect((await lookUp(row!, "digest", registry(OLD))).newestTag).toBeNull();
+  });
+
+  test("images are checked together once one is due", () => {
+    const at = (minutes: number) => new Date(1_000_000_000 - minutes * 60_000);
+    const rows = [
+      { key: "a", checkedAt: at(61) },
+      { key: "b", checkedAt: at(40) },
+      { key: "c", checkedAt: at(5) },
+    ];
+    expect(dueImages(rows, 60 * 60_000, 1_000_000_000)).toEqual(["a", "b"]);
+    expect(dueImages(rows.slice(1), 60 * 60_000, 1_000_000_000)).toEqual([]);
+  });
+
+  test("unused images disappear with their server", () => {
+    report([item()]);
+    db.delete(servers).run();
+    expect(db.select().from(containers).all()).toEqual([]);
+  });
+});
