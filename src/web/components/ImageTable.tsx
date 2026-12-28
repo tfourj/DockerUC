@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatDateTime, timeAgo } from "@/lib/format";
 import { latestLabel, LEVEL_LABELS, STATUS_LABELS, STATUS_TONES } from "@/lib/images";
-import type { ImageItem } from "@/lib/types";
+import type { ImageItem, ImageOffer } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 function CurrentVersion({ image }: { image: ImageItem }) {
@@ -25,21 +25,26 @@ function CurrentVersion({ image }: { image: ImageItem }) {
   );
 }
 
-function LatestVersion({ image }: { image: ImageItem }) {
-  const hasUpdate = ["update", "waiting", "prerelease", "skipped"].includes(image.status);
-  if (!hasUpdate) return <span className="text-muted-foreground font-mono text-xs">{image.latest ?? "-"}</span>;
-  // The registry's digest and build date belong to the followed tag, not to a newer one.
-  const built = image.level === "rebuild" ? image.latestCreatedAt : null;
+function OfferLabel({ offer, built }: { offer: ImageOffer; built?: string | null }) {
   return (
     <span className="flex flex-wrap items-center gap-1.5" title={built ? `Built ${formatDateTime(built)}` : undefined}>
-      <span className="font-mono text-xs font-semibold">{latestLabel(image)}</span>
-      {image.level && (
-        <Badge variant="outline" className={cn(image.level === "major" && "border-warning/40 text-warning")}>
-          {LEVEL_LABELS[image.level]}
-        </Badge>
-      )}
+      <span className="font-mono text-xs font-semibold">{latestLabel(offer)}</span>
+      <Badge variant="outline" className={cn(offer.level === "major" && "border-warning/40 text-warning")}>
+        {LEVEL_LABELS[offer.level]}
+      </Badge>
     </span>
   );
+}
+
+/** The update that matters most, then the others that are ready, for example a new major version. */
+function LatestVersion({ image }: { image: ImageItem }) {
+  const offers = image.offers.filter((offer) => offer.target === image.target || offer.status === "update");
+  if (!offers.length) return <span className="text-muted-foreground font-mono text-xs">{image.latest ?? "-"}</span>;
+  offers.sort((a, b) => Number(b.target === image.target) - Number(a.target === image.target));
+  return offers.map((offer) => (
+    // The registry's build date belongs to the tag in use, not to a newer one.
+    <OfferLabel key={offer.target} offer={offer} built={offer.level === "rebuild" ? image.latestCreatedAt : null} />
+  ));
 }
 
 function statusDetail(image: ImageItem): string | null {

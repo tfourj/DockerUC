@@ -1,7 +1,7 @@
 import type { BackupImage, BackupMode, BackupSource, BackupStatus } from "@shared/backups";
 import type { ChannelType } from "@shared/channels";
 import type { EventType, Severity } from "@shared/events";
-import type { ImageStatus, TagPolicy, UpdateLevel } from "@shared/images";
+import type { ImageStatus, Offer, TagPolicy, UpdateLevel } from "@shared/images";
 import type { TimePreferences } from "@shared/time";
 
 export type Agent = {
@@ -60,6 +60,8 @@ export type Enrollment = InstallMethods & {
   withBoth: InstallMethods;
 };
 
+export type ImageOffer = Omit<Offer, "readyAt"> & { readyAt: string | null };
+
 export type ImageItem = {
   id: string;
   serverId: string;
@@ -81,16 +83,16 @@ export type ImageItem = {
   current: string | null;
   latest: string | null;
   target: string | null;
+  /** Everything newer than what runs. The most important one is also in the fields above. */
+  offers: ImageOffer[];
   /** When a waiting update is old enough. */
   readyAt: string | null;
   registryUrl: string | null;
-  latestDigest: string | null;
   latestCreatedAt: string | null;
   checkedAt: string | null;
   checkError: string | null;
   policy: TagPolicy | null;
   ignored: boolean;
-  skippedTarget: string | null;
   prereleases: boolean;
   /** Null uses the setting. */
   minAgeDays: number | null;
@@ -98,6 +100,8 @@ export type ImageItem = {
   canUpdate: boolean;
   /** Newer build of the same tag that can be installed. Not ready means it is not old enough yet. */
   build: { digest: string; latest: string | null; ready: boolean } | null;
+  /** Tags of newer versions that can be installed. */
+  versions: string[];
   /** Whether newer builds are installed automatically. */
   auto: boolean;
   /** Null uses the server's setting. */

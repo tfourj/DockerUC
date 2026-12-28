@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
@@ -20,6 +21,7 @@ import { toast } from "sonner";
 import { BACKUP_MODE_LABELS, BACKUP_MODES, type BackupMode } from "@shared/backups";
 import { imagePattern } from "@shared/exclude";
 import { TAG_POLICIES, TAG_POLICY_LABELS, parseTag, type TagPolicy } from "@shared/images";
+import { ConfirmAction } from "@/components/confirm";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -37,7 +39,7 @@ import {
 import { api } from "@/lib/api";
 import { latestLabel } from "@/lib/images";
 import { useAction } from "@/lib/mutations";
-import type { ImageItem } from "@/lib/types";
+import type { ImageItem, ImageOffer } from "@/lib/types";
 
 /** Radio value for "use the setting". Radix does not allow an empty value. */
 const DEFAULT = "default";
@@ -45,7 +47,9 @@ const DEFAULT = "default";
 const AGES = [0, 1, 3, 7, 14, 30];
 const ageLabel = (days: number) => (days === 0 ? "None" : `${days} ${days === 1 ? "day" : "days"}`);
 
-type ImageSettings = Partial<Pick<ImageItem, "policy" | "ignored" | "skippedTarget" | "prereleases" | "minAgeDays">>;
+type ImageSettings = Partial<Pick<ImageItem, "policy" | "ignored" | "prereleases" | "minAgeDays">> & {
+  skip?: { target: string; skipped: boolean };
+};
 
 /** Submenu that picks one value for this image, or null for the one from the settings. */
 function ChoiceMenu({
@@ -138,6 +142,45 @@ function ControlItems({ image }: { image: ImageItem }) {
   );
 }
 
+/** Installs a newer version after a confirmation, since going back can need a backup. */
+function VersionItem({ image, version, onClosed }: { image: ImageItem; version: string; onClosed: () => void }) {
+  const install = useAction(() => api.post(`/images/${image.id}/version`, { tag: version }), {
+    invalidate: [["images"], ["servers"], ["overview"]],
+    success: `Updating ${image.service} on ${image.serverName} to ${version}`,
+  });
+  const compose = image.project ? ", also in the compose file" : "";
+  return (
+    <ConfirmAction
+      onClosed={onClosed}
+      trigger={
+        <DropdownMenuItem onSelect={(e) => e.preventDefault()} disabled={image.updating || !!image.busy}>
+          <CircleArrowUp />
+          <span className="truncate">Update to {version}</span>
+        </DropdownMenuItem>
+      }
+      title={`Update ${image.service} to ${version}?`}
+      description={
+        `This changes the version from ${image.tag} to ${version}${compose}. ` +
+        "Read its release notes first: once it changed its data, going back can need a backup."
+      }
+      confirmLabel="Update"
+      onConfirm={() => install.mutateAsync(undefined).catch(() => {})}
+    />
+  );
+}
+
+function SkipItem({ offer, onSkip }: { offer: ImageOffer; onSkip: (skipped: boolean) => void }) {
+  const skipped = offer.status === "skipped";
+  return (
+    <DropdownMenuItem onClick={() => onSkip(!skipped)}>
+      <SkipForward />
+      <span className="truncate">
+        {skipped ? "Stop skipping" : "Skip"} {latestLabel(offer)}
+      </span>
+    </DropdownMenuItem>
+  );
+}
+
 /** Actions for an image. Except for those on its containers and excluding, they apply on every server that uses it. */
 export function ImageMenu({ image }: { image: ImageItem }) {
   const key = image.imageKey;
@@ -155,8 +198,8 @@ export function ImageMenu({ image }: { image: ImageItem }) {
   const backupMode = useAction((mode: BackupMode | null) => api.patch(`/images/${image.id}/backup-mode`, { mode }), {
     invalidate,
   });
-  // The update shown is another tag, while DockerUC installs the new build of the one in use.
-  const newerTag = image.status === "update" && image.level !== "rebuild";
+  const [open, setOpen] = useState(false);
+  const canSkip = image.offers.filter((offer) => offer.status !== "prerelease");
   const hasLinks = image.registryUrl || image.sourceUrl;
   const exclude = useAction(
     (what: { images?: string[]; containers?: string[] }) => api.post(`/servers/${image.serverId}/exclude`, what),
@@ -164,7 +207,7 @@ export function ImageMenu({ image }: { image: ImageItem }) {
   );
 
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon" className="size-8" aria-label={`Actions for ${image.service}`}>
           <MoreHorizontal />
@@ -174,9 +217,13 @@ export function ImageMenu({ image }: { image: ImageItem }) {
         {image.build && (
           <DropdownMenuItem onClick={() => update.mutate(undefined)} disabled={image.updating || !!image.busy}>
             <CircleArrowUp />
-            {newerTag ? `Install new build of ${image.tag}` : "Update now"}
+            {image.versions.length ? `Install new build of ${image.tag}` : "Update now"}
           </DropdownMenuItem>
         )}
+        {image.versions.map((version) => (
+          <VersionItem key={version} image={image} version={version} onClosed={() => setOpen(false)} />
+        ))}
+        {(image.build || image.versions.length > 0) && image.canControl && <DropdownMenuSeparator />}
         {image.canControl && <ControlItems image={image} />}
         {(image.build || image.canControl) && <DropdownMenuSeparator />}
         {key && image.canUpdate && (
@@ -206,18 +253,13 @@ export function ImageMenu({ image }: { image: ImageItem }) {
               <RefreshCw />
               Check now
             </DropdownMenuItem>
-            {(image.status === "update" || image.status === "waiting") && (
-              <DropdownMenuItem onClick={() => change.mutate({ skippedTarget: image.target })}>
-                <SkipForward />
-                <span className="truncate">Skip {latestLabel(image)}</span>
-              </DropdownMenuItem>
-            )}
-            {image.status === "skipped" && (
-              <DropdownMenuItem onClick={() => change.mutate({ skippedTarget: null })}>
-                <SkipForward />
-                Stop skipping
-              </DropdownMenuItem>
-            )}
+            {canSkip.map((offer) => (
+              <SkipItem
+                key={offer.target}
+                offer={offer}
+                onSkip={(skipped) => change.mutate({ skip: { target: offer.target, skipped } })}
+              />
+            ))}
             <DropdownMenuItem onClick={() => change.mutate({ ignored: !image.ignored })}>
               <BellOff />
               {image.ignored ? "Stop ignoring" : "Ignore updates"}
@@ -226,7 +268,7 @@ export function ImageMenu({ image }: { image: ImageItem }) {
             {image.tag && parseTag(image.tag) && (
               <ChoiceMenu
                 icon={Tag}
-                label="Update to"
+                label="Allowed updates"
                 value={image.policy}
                 options={TAG_POLICIES.map((policy) => [policy, TAG_POLICY_LABELS[policy]])}
                 onChange={(policy) => change.mutate({ policy: policy as TagPolicy | null })}

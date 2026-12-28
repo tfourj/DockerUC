@@ -5,6 +5,7 @@ import type { ImageItem } from "@/lib/types";
 
 export const STATUS_LABELS: Record<ImageStatus, string> = {
   update: "Update",
+  major: "New major",
   waiting: "Waiting",
   prerelease: "Pre-release",
   current: "Up to date",
@@ -18,6 +19,7 @@ export const STATUS_LABELS: Record<ImageStatus, string> = {
 
 export const STATUS_TONES: Record<ImageStatus, Tone> = {
   update: "info",
+  major: "warning",
   waiting: "muted",
   prerelease: "muted",
   current: "success",
@@ -37,7 +39,7 @@ export const LEVEL_LABELS: Record<UpdateLevel, string> = {
 };
 
 /** Version offered by the registry. A new build without another version is named by its digest. */
-export function latestLabel(image: ImageItem): string {
-  if (image.level !== "rebuild") return image.latest ?? "-";
-  return image.latest && image.latest !== image.current ? image.latest : shortDigest(image.latestDigest);
+export function latestLabel(offer: Pick<ImageItem, "current" | "latest" | "level" | "target">): string {
+  if (offer.level !== "rebuild") return offer.latest ?? "-";
+  return offer.latest && offer.latest !== offer.current ? offer.latest : shortDigest(offer.target);
 }

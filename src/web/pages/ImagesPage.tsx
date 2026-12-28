@@ -18,6 +18,7 @@ import type { ImageItem, ImagesResponse } from "@/lib/types";
 const ALL = "all";
 const STATUSES: ImageStatus[] = [
   "update",
+  "major",
   "waiting",
   "prerelease",
   "current",
