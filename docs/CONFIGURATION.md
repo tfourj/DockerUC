@@ -61,7 +61,7 @@ The agent only sends read requests to Docker unless you allow [container updates
 [backups](#backups) on its machine. Updates let it install another build or version of an image a container already
 uses, change that version in the compose file, and start, stop and restart containers. Backups let it copy and replace
 the data of containers. It cannot start other images or run commands. It reports container, project and image names,
-digests, image labels and version variables, never other environment variables.
+digests, image labels, version variables and the names of Coolify resources, never other environment variables.
 
 Access to `docker.sock` still means full control of Docker, and mounting it with `:ro` does not limit that. To
 restrict it, put a socket proxy that allows `containers`, `images`, `info` and `version` in front and point the agent
@@ -83,6 +83,12 @@ DockerUC is reachable from outside.
 
 DockerUC asks the registries itself, every 6 hours by default, so the servers need no registry access for checks.
 Images used by several servers are checked once.
+
+**Images** shows a box for each server, which opens its services. A search or status looks through all servers.
+
+Coolify gives its projects random ids. With agent 0.3.1 or newer, DockerUC shows the names of the resources instead,
+in messages too. Turn off **Coolify names** in **Settings → General** to see the ids. Patterns to exclude projects
+always use the ids.
 
 | Status       | Meaning                                                              |
 | ------------ | -------------------------------------------------------------------- |
