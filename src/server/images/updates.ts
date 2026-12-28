@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { agentHub } from "../agents/hub";
+import { activeBackup, onBackup, onRestore, startBackup } from "../backups/jobs";
 import { db } from "../db/client";
 import { agents, serviceUpdates } from "../db/schema";
 import { emitEvent } from "../events";
@@ -25,20 +26,35 @@ export function saveServiceUpdate(id: ServiceId, set: Partial<ServiceUpdateRow>)
     .run();
 }
 
-/** Has the agent install the newer build. Returns why that is not possible, or null once it was asked. */
+function sendUpdate(agentId: string, id: ServiceId, image: string, digest: string) {
+  saveServiceUpdate(id, { status: "updating", target: digest, error: null, changedAt: new Date() });
+  const { project, service } = id;
+  agentHub.send(agentId, "update-container", { ttlMs: UPDATE_TTL_MS, payload: { project, service, image, digest } });
+}
+
+/**
+ * Has the agent install the newer build, after a backup where that is turned on. Returns why that is not possible, or
+ * null once it was asked.
+ */
 export function startUpdate(row: ServiceRow): string | null {
-  const { container, agent, update } = row;
+  const { container, agent, update, server } = row;
   const { build } = updatePlan(row);
   if (!agent?.canUpdate) return "container updates are not allowed on this server";
   if (!agentHub.isConnected(agent.id)) return "agent is not connected";
   if (isUpdating(update)) return "the update is already running";
   if (!build) return "there is no newer build of this tag to install";
-  const { project, service, image } = container;
+  if (activeBackup(server.id)) return "a backup or restore is running on this server";
+  const { service, image } = container;
+  const mode = update?.backupMode ?? server.backupMode;
+  if (mode === "off") {
+    sendUpdate(agent.id, container, image, build.digest);
+    return null;
+  }
+  const waiting = { service, image, digest: build.digest };
+  const options = { stop: mode === "stop", folders: server.backupFolders, update: waiting };
+  const error = startBackup(container, options);
+  if (error) return `it cannot be backed up first: ${error}`;
   saveServiceUpdate(container, { status: "updating", target: build.digest, error: null, changedAt: new Date() });
-  agentHub.send(agent.id, "update-container", {
-    ttlMs: UPDATE_TTL_MS,
-    payload: { project, service, image, digest: build.digest },
-  });
   return null;
 }
 
@@ -60,6 +76,7 @@ export function runAutoUpdates(serverId?: string) {
   }
   for (const rows of byServer.values()) {
     if (rows.some((row) => isUpdating(row.update))) continue;
+    if (activeBackup(rows[0]!.server.id)) continue;
     if (!rows[0]!.agent || !agentHub.isConnected(rows[0]!.agent.id)) continue;
     const next = rows.find((row) => {
       const { build, auto } = updatePlan(row);
@@ -68,7 +85,8 @@ export function runAutoUpdates(serverId?: string) {
     if (!next) continue;
     const { container, server } = next;
     log.info("starting automatic update", { server: server.name, service: serviceLabel(container) });
-    startUpdate(next);
+    const error = startUpdate(next);
+    if (error) updateFailed(container, updatePlan(next).build!.digest, error, "failed");
   }
 }
 
@@ -89,6 +107,40 @@ function notifyFailure(row: ServiceRow, error: string) {
   });
 }
 
+function updateFailed(id: ServiceId, digest: string, error: string, status: "failed" | "rolled_back") {
+  const row = findService(id);
+  // A repeated attempt at the same build fails quietly.
+  const known = row?.update?.notifiedTarget === digest;
+  log.warn("container update failed", { service: serviceLabel(id), error, status });
+  saveServiceUpdate(id, { status, target: digest, error, notifiedTarget: digest, changedAt: new Date() });
+  if (row && !known) notifyFailure(row, error);
+}
+
+/** Goes on with the update that waited for a backup. Without a backup there is no update. */
+onBackup(({ serverId, project, update }, error) => {
+  if (!serverId) return;
+  if (update) {
+    const id = { serverId, project, service: update.service };
+    const agent = findService(id)?.agent;
+    if (error) updateFailed(id, update.digest, `the backup before it failed: ${error}`, "failed");
+    else if (agent) sendUpdate(agent.id, id, update.image, update.digest);
+    else saveServiceUpdate(id, { status: null });
+  }
+  runAutoUpdates(serverId);
+});
+
+/** The builds newer than a restored backup are not installed again by themselves. */
+onRestore(({ serverId, project, service }, error) => {
+  if (!serverId || error) return;
+  for (const row of serviceRows(serverId)) {
+    const { container, image } = row;
+    if (container.project !== project || (!project && container.service !== service)) continue;
+    const target = image?.digest;
+    if (!target || container.digests.includes(target)) continue;
+    saveServiceUpdate(container, { status: "rolled_back", target, error: null, changedAt: new Date() });
+  }
+});
+
 agentHub.onAck((command, ack) => {
   const { payload } = command;
   if (command.type !== "update-container" || !payload) return;
@@ -100,13 +152,7 @@ agentHub.onAck((command, ack) => {
     saveServiceUpdate(id, { status: null, target: digest, error: null, changedAt: new Date() });
   } else {
     const error = ack.error ?? "unknown error";
-    const row = findService(id);
-    // A repeated attempt at the same build fails quietly.
-    const known = row?.update?.notifiedTarget === digest;
-    const status = ack.result?.rolledBack === true ? "rolled_back" : "failed";
-    log.warn("container update failed", { service: serviceLabel({ project, service }), error, status });
-    saveServiceUpdate(id, { status, target: digest, error, notifiedTarget: digest, changedAt: new Date() });
-    if (row && !known) notifyFailure(row, error);
+    updateFailed(id, digest, error, ack.result?.rolledBack === true ? "rolled_back" : "failed");
   }
   runAutoUpdates(agent.serverId);
 });

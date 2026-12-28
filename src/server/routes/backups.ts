@@ -1,0 +1,68 @@
+import { desc, eq } from "drizzle-orm";
+import { Hono } from "hono";
+import { z } from "zod";
+import { agentHub } from "../agents/hub";
+import { deleteBackup, startBackup, startRestore } from "../backups/jobs";
+import { publicStorage, removeStorage, saveStorage, storageInput } from "../backups/storage";
+import { db } from "../db/client";
+import { agents, backups } from "../db/schema";
+import { errorMessage, parseBody } from "./util";
+
+export const backupRoutes = new Hono();
+
+backupRoutes.get("/", (c) => {
+  const rows = db.select().from(backups).orderBy(desc(backups.createdAt)).all();
+  return c.json({ backups: rows.map(({ path: _, ...row }) => row), storage: publicStorage() });
+});
+
+const startInput = z.object({
+  serverId: z.string().max(64),
+  project: z.string().max(255),
+  service: z.string().max(255),
+  stop: z.boolean().default(false),
+  folders: z.boolean().default(false),
+});
+
+backupRoutes.post("/", async (c) => {
+  const body = await parseBody(c, startInput);
+  if (body instanceof Response) return body;
+  const { stop, folders, ...scope } = body;
+  const error = startBackup(scope, { stop, folders });
+  return error ? c.json({ error }, 409) : c.json({ ok: true });
+});
+
+backupRoutes.put("/storage", async (c) => {
+  const body = await parseBody(c, storageInput);
+  if (body instanceof Response) return body;
+  const error = await saveStorage(body);
+  return error ? c.json({ error }, 400) : c.json({ storage: publicStorage() });
+});
+
+/** Forgets the storage. What is stored there stays. */
+backupRoutes.delete("/storage", (c) => {
+  removeStorage();
+  return c.json({ ok: true });
+});
+
+const findBackup = (id: string) => db.select().from(backups).where(eq(backups.id, id)).get();
+
+backupRoutes.post("/:id/restore", (c) => {
+  const backup = findBackup(c.req.param("id"));
+  if (!backup) return c.json({ error: "not found" }, 404);
+  const error = startRestore(backup);
+  return error ? c.json({ error }, 409) : c.json({ ok: true });
+});
+
+backupRoutes.delete("/:id", async (c) => {
+  const backup = findBackup(c.req.param("id"));
+  if (!backup) return c.json({ error: "not found" }, 404);
+  const agent = backup.serverId && db.select().from(agents).where(eq(agents.serverId, backup.serverId)).get();
+  const active = backup.status === "running" || backup.status === "restoring";
+  if (active && agent && agentHub.isConnected(agent.id)) return c.json({ error: "the backup is in use" }, 409);
+  try {
+    await deleteBackup(backup);
+  } catch (error) {
+    return c.json({ error: `The storage did not delete it: ${errorMessage(error)}` }, 502);
+  }
+  return c.json({ ok: true });
+});

@@ -1,6 +1,6 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { db } from "../db/client";
-import { agents, containers, images, servers, serviceUpdates } from "../db/schema";
+import { agents, backups, containers, images, servers, serviceUpdates } from "../db/schema";
 import { getSettings } from "../settings";
 import { evaluateImage, newerBuild, parseImageRef, registryUrl } from "../../shared/images";
 import { compareNames } from "../../shared/sort";
@@ -58,8 +58,15 @@ export function updatePlan({ container, server, image, update, agent }: ServiceR
   return { build, auto: !!agent?.canUpdate && (update?.autoUpdate ?? server.autoUpdate) };
 }
 
+/** Projects that are being backed up or restored, by server. */
+function busyProjects() {
+  const active = and(inArray(backups.status, ["running", "restoring"]), isNotNull(backups.serverId));
+  const rows = db.select().from(backups).where(active).all();
+  return new Map(rows.map((row) => [`${row.serverId}\n${row.project || `/${row.service}`}`, row.status]));
+}
+
 /** A service with its image and update state, for the UI. */
-function serialize(row: ServiceRow) {
+function serialize(row: ServiceRow, busy: ReturnType<typeof busyProjects>) {
   const { container, server, image, update, agent } = row;
   const plan = updatePlan(row);
   const failed = update?.error && update.target === plan.build?.digest;
@@ -82,6 +89,11 @@ function serialize(row: ServiceRow) {
     ...plan,
     canUpdate: agent?.canUpdate ?? false,
     autoUpdate: update?.autoUpdate ?? null,
+    canControl: agent?.canControl ?? false,
+    canBackup: agent?.canBackup ?? false,
+    backupMode: update?.backupMode ?? null,
+    /** Whether its project is being backed up or restored. */
+    busy: busy.get(`${server.id}\n${container.project || `/${container.service}`}`) ?? null,
     updating: isUpdating(update),
     updateError: failed ? update.error : null,
   };
@@ -91,8 +103,9 @@ export type ImageView = ReturnType<typeof serialize>;
 
 /** Services of all servers or one, ordered by server, project and service. Projects come before single containers. */
 export function listImages(serverId?: string): ImageView[] {
+  const busy = busyProjects();
   return serviceRows(serverId)
-    .map(serialize)
+    .map((row) => serialize(row, busy))
     .sort(
       (a, b) =>
         compareNames(a.serverName, b.serverName) ||

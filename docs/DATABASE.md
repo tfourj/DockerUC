@@ -18,15 +18,17 @@ Values marked *encrypted* are AES-256-GCM ciphertext (key derived from `ENCRYPTI
 ## Settings
 
 **`settings`** key/value pairs: `app` holds the settings JSON, `server_signing_key` the *encrypted* Ed25519 key that
-agents know the server by.
+agents know the server by. `backup_storage` holds the S3 storage with its *encrypted* secret key.
 
 ## Servers and agents
 
 **`servers`** name, description, whether the agent is online, the Docker version, `docker_error` when the agent cannot
-read Docker, the patterns in `excluded_images` and `excluded_containers`, and `auto_update` for its containers.
+read Docker, the patterns in `excluded_images` and `excluded_containers`, `auto_update` for its containers, and
+`backup_mode` and `backup_folders` for backups before updates.
 
 **`agents`** one per server: `public_key` (Ed25519, signs the handshake), `mode` (`binary` or `docker`), version, os,
-arch, hostname, update state, `auto_update` and `can_update` (container updates allowed on the machine).
+arch, hostname, update state, `auto_update`, and what was allowed on the machine:
+`can_update`, `can_control` and `can_backup`.
 
 **`enrollment_tokens`** one-time install tokens, stored as SHA-256 only, 15 minutes valid.
 
@@ -45,8 +47,8 @@ arch, hostname, update state, `auto_update` and `can_update` (container updates 
 | `image_id`, `digests`, `version`, `source_url` | What is installed                        |
 | `notified_target`           | Update already notified, so each is sent once               |
 
-**`service_updates`** one row per server, project and service: its own `auto_update` choice and the `status`, `target`
-digest and error of its last container update. Kept when the service is gone for a while.
+**`service_updates`** one row per server, project and service: its own `auto_update` and `backup_mode` choice and
+the `status`, `target` digest and error of its last container update. Kept when the service is gone for a while.
 
 **`images`** what the registry offers for each `registry/repository:tag`, shared by all servers
 
@@ -60,6 +62,19 @@ digest and error of its last container update. Kept when the service is gone for
 | `ignored`, `prereleases`, `skipped_target` |                                              |
 
 **`registries`** sign-ins for private registries, with *encrypted* `password_enc`.
+
+## Backups
+
+**`backups`** one row per backup of a Compose project. Kept without a `server_id` when its server is removed.
+
+| Column                     | Notes                                                        |
+| -------------------------- | ------------------------------------------------------------ |
+| `status`                   | `running`, `done`, `failed` or `restoring`                   |
+| `path`, `chunks`, `size`   | Folder in the storage and the objects in it                  |
+| `sources`, `skipped`       | Volumes and folders that were saved or left out              |
+| `images`                   | Builds the services ran, for a restore                       |
+| `update`                   | Update that waited for it, null when made by hand            |
+| `restored_at`, `restore_error` | Last restore                                             |
 
 ## Events and delivery
 

@@ -1,11 +1,13 @@
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
+import { agentHub } from "../agents/hub";
 import { db } from "../db/client";
 import { images } from "../db/schema";
 import { checkImages, checkProgress } from "../images/checker";
 import { saveServiceUpdate, startUpdate } from "../images/updates";
 import { imageRows, listImages, serviceRows, usedImageKeys } from "../images/view";
+import { BACKUP_MODES } from "../../shared/backups";
 import { MAX_AGE_DAYS, TAG_POLICIES } from "../../shared/images";
 import { parseBody } from "./util";
 
@@ -67,4 +69,29 @@ imageRoutes.patch("/:id/auto-update", async (c) => {
   if (body instanceof Response) return body;
   saveServiceUpdate(row.container, { autoUpdate: body.enabled });
   return c.json({ ok: true });
+});
+
+/** Whether the project is backed up before this service is updated. Null uses the server's setting. */
+imageRoutes.patch("/:id/backup-mode", async (c) => {
+  const row = findService(c.req.param("id"));
+  if (!row) return c.json({ error: "not found" }, 404);
+  const body = await parseBody(c, z.object({ mode: z.enum(BACKUP_MODES).nullable() }));
+  if (body instanceof Response) return body;
+  saveServiceUpdate(row.container, { backupMode: body.mode });
+  return c.json({ ok: true });
+});
+
+const CONTROL_TIMEOUT_MS = 100_000;
+
+/** Starts, stops or restarts the containers of a service and waits until that is done. */
+imageRoutes.post("/:id/control", async (c) => {
+  const row = findService(c.req.param("id"));
+  if (!row) return c.json({ error: "not found" }, 404);
+  const body = await parseBody(c, z.object({ action: z.enum(["start", "stop", "restart"]) }));
+  if (body instanceof Response) return body;
+  const { container, agent } = row;
+  if (!agent?.canControl) return c.json({ error: "this is not allowed on this server" }, 409);
+  const payload = { project: container.project, service: container.service, action: body.action };
+  const ack = await agentHub.sendAndWait(agent.id, "control-container", CONTROL_TIMEOUT_MS, payload);
+  return ack.ok ? c.json({ ok: true }) : c.json({ error: ack.error ?? "command failed" }, 502);
 });

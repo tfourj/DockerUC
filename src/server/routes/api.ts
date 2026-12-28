@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { requireSession, type AuthVars } from "../auth/middleware";
+import { backupRoutes } from "./backups";
 import { channelRoutes } from "./channels";
 import { eventRoutes } from "./events";
 import { imageRoutes } from "./images";
@@ -17,6 +18,7 @@ apiRoutes.use("*", requireSession);
 apiRoutes.route("/overview", overviewRoutes);
 apiRoutes.route("/servers", serverRoutes);
 apiRoutes.route("/images", imageRoutes);
+apiRoutes.route("/backups", backupRoutes);
 apiRoutes.route("/registries", registryRoutes);
 apiRoutes.route("/events", eventRoutes);
 apiRoutes.route("/channels", channelRoutes);

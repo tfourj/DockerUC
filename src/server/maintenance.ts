@@ -1,6 +1,6 @@
-import { lt } from "drizzle-orm";
+import { and, eq, lt } from "drizzle-orm";
 import { db } from "./db/client";
-import { commands, enrollmentTokens, events } from "./db/schema";
+import { backups, commands, enrollmentTokens, events } from "./db/schema";
 import { pruneImages } from "./images/checker";
 import { getSettings } from "./settings";
 
@@ -12,6 +12,9 @@ export function pruneHistory(now = Date.now()) {
   db.delete(events).where(lt(events.createdAt, new Date(now - eventRetentionDays * DAY))).run();
   db.delete(commands).where(lt(commands.expiresAt, new Date(now - DAY))).run();
   db.delete(enrollmentTokens).where(lt(enrollmentTokens.expiresAt, new Date(now - DAY))).run();
+  const old = lt(backups.createdAt, new Date(now - eventRetentionDays * DAY));
+  // What they left in the storage is removed first.
+  db.delete(backups).where(and(eq(backups.status, "failed"), eq(backups.chunks, 0), old)).run();
   pruneImages();
 }
 

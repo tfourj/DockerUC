@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tfourj/DockerUC/agent/internal/core"
 	"github.com/tfourj/DockerUC/agent/internal/docker"
 )
 
@@ -17,14 +18,51 @@ func TestHandlersCoverServerCommands(t *testing.T) {
 	if err != nil {
 		t.Skip("server source not available")
 	}
-	block := regexp.MustCompile(`COMMAND_TYPES = \[(.*?)\]`).FindSubmatch(src)
+	block := regexp.MustCompile(`(?s)COMMAND_TYPES = \[(.*?)\]`).FindSubmatch(src)
 	if block == nil {
 		t.Fatal("COMMAND_TYPES not found")
 	}
-	known := map[string]bool{"update": true, "unpair": true, "ping": true, "refresh": true}
-	for _, m := range regexp.MustCompile(`"([a-z_]+)"`).FindAllSubmatch(block[1], -1) {
+	client, err := docker.NewClient("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := options(client, core.Component{})
+	known := map[string]bool{"update": true, "unpair": true, "ping": true}
+	for name := range opts.Handlers {
+		known[name] = true
+	}
+	for name := range opts.Slow {
+		known[name] = true
+	}
+	names := regexp.MustCompile(`"([a-z-]+)"`).FindAllSubmatch(block[1], -1)
+	for _, m := range names {
 		if !known[string(m[1])] {
 			t.Errorf("no handler for %s", m[1])
+		}
+	}
+	if len(names) != len(known) {
+		t.Errorf("the server knows %d commands, this agent %d", len(names), len(known))
+	}
+}
+
+// The server is not trusted with more than the owner of the machine allowed.
+func TestPermissions(t *testing.T) {
+	client, err := docker.NewClient("unix:///does-not-exist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := options(client, core.Component{})
+	payload := []byte(`{"project":"web","service":"app","action":"stop","id":"1","chunks":"1","images":"[]"}`)
+	if _, err := opts.Handlers["control-container"](t.Context(), payload); err != errNotAllowed {
+		t.Errorf("control: %v", err)
+	}
+	for name, want := range map[string]error{
+		"update-container": errNotAllowed,
+		"backup-project":   errBackupsNotAllowed,
+		"restore-project":  errBackupsNotAllowed,
+	} {
+		if _, err := opts.Slow[name].Run(t.Context(), payload); err != want {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

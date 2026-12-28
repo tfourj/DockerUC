@@ -57,6 +57,8 @@ export type AckResult = { ok: boolean; error?: string; result?: Record<string, u
 type SendOptions = { ttlMs?: number; payload?: Record<string, string> };
 type AckHook = (command: CommandRow, ack: AckResult) => void;
 type InventoryHook = (agent: AgentRow, inventory: Inventory) => void;
+/** Answers a question an agent has during a command. What it throws is sent as the error. */
+type CallHandler = (agent: AgentRow, params: Record<string, unknown>) => unknown;
 type AgentRow = typeof agents.$inferSelect;
 function serverName(serverId: string, fallback?: string | null) {
   const server = db.select({ name: servers.name }).from(servers).where(eq(servers.id, serverId)).get();
@@ -77,6 +79,7 @@ class AgentHub {
   private ackHooks: AckHook[] = [];
   private connectHooks: ((agentId: string) => void)[] = [];
   private inventoryHooks: InventoryHook[] = [];
+  private callHandlers = new Map<string, CallHandler>();
 
   /** Mark every agent offline on startup; live sessions reconnect on their own. */
   reset() {
@@ -94,6 +97,10 @@ class AgentHub {
 
   onInventory(hook: InventoryHook) {
     this.inventoryHooks.push(hook);
+  }
+
+  onCall(method: string, handler: CallHandler) {
+    this.callHandlers.set(method, handler);
   }
 
   isConnected(agentId: string) {
@@ -140,6 +147,7 @@ class AgentHub {
         } else if (msg.type === "ack") this.handleAck(conn.agentId, msg);
         else if (msg.type === "status") this.handleStatus(conn.agentId, msg.info);
         else if (msg.type === "inventory") this.handleInventory(conn.agentId, msg.inventory);
+        else if (msg.type === "call") this.handleCall(conn, msg);
       },
       onClose: () => this.handleClose(conn),
     };
@@ -267,6 +275,8 @@ class AgentHub {
         hostname: info.hostname,
         mode: info.mode,
         canUpdate: info.canUpdate,
+        canControl: info.canControl,
+        canBackup: info.canBackup,
         lastSeenAt: new Date(),
         ...extra,
       })
@@ -289,6 +299,18 @@ class AgentHub {
       } catch (error) {
         log.error("inventory hook failed", { error });
       }
+    }
+  }
+
+  private handleCall(conn: Conn, { id, method, params }: Extract<AgentMessage, { type: "call" }>) {
+    const agent = db.select().from(agents).where(eq(agents.id, conn.agentId!)).get();
+    const handler = this.callHandlers.get(method);
+    try {
+      if (!agent || !handler) throw new Error(`unsupported call "${method}"`);
+      this.write(conn, { type: "reply", id, payload: handler(agent, params) });
+    } catch (error) {
+      log.warn("agent call failed", { agentId: conn.agentId, method, error });
+      this.write(conn, { type: "reply", id, error: error instanceof Error ? error.message : "call failed" });
     }
   }
 
@@ -375,9 +397,14 @@ class AgentHub {
     });
   }
 
-  async sendAndWait(agentId: string, type: CommandType, timeoutMs = 15_000): Promise<AckResult> {
+  async sendAndWait(
+    agentId: string,
+    type: CommandType,
+    timeoutMs = 15_000,
+    payload?: Record<string, string>,
+  ): Promise<AckResult> {
     if (!this.isConnected(agentId)) return { ok: false, error: "agent is not connected" };
-    const row = this.send(agentId, type, { ttlMs: timeoutMs });
+    const row = this.send(agentId, type, { ttlMs: timeoutMs, payload });
     return this.waitForAck(row.id, timeoutMs);
   }
 

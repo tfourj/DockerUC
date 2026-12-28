@@ -10,6 +10,7 @@ DockerUC/
 ├── src/
 │   ├── shared/                      Code used by both server and UI
 │   │   ├── images.ts                Image names, version tags, tag policies, update status
+│   │   ├── backups.ts               Backup modes and types
 │   │   ├── exclude.ts               Patterns for services a server leaves out
 │   │   ├── events.ts                Event types, labels, severities, template variables
 │   │   ├── channels.ts              Notification channel types and their config fields
@@ -29,12 +30,13 @@ DockerUC/
 │   │   ├── agents/                  Agent protocol, enrollment, WebSocket hub, release checks
 │   │   ├── registry/                Registry API client and sign-in
 │   │   ├── images/                  Reported images, scheduled checks, update alerts, container updates
+│   │   ├── backups/                 S3 storage, backup and restore jobs
 │   │   ├── notify/                  Channel config, providers, templates, delivery retries
 │   │   └── routes/                  REST API for the UI and public agent endpoints
 │   └── web/                         React UI
 │       ├── components/              Layout, shared components, shadcn/ui primitives
 │       ├── lib/                     API client, auth client, types, formatting, theme
-│       └── pages/                   Dashboard, Servers, Images, Events, Channels, Logs, Settings, auth
+│       └── pages/                   Dashboard, Servers, Images, Backups, Events, Channels, Logs, Settings, auth
 ├── agent/                           Go agent with its image and its install and uninstall scripts
 │   ├── internal/core/               Pairing, encrypted connection, commands, updates, service file
 │   ├── internal/docker/             Docker API client, image inventory, container updates, backups, restore

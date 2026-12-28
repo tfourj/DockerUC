@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import type { BackupImage, BackupMode, BackupSource, BackupStatus } from "../../shared/backups";
 import type { TagPolicy } from "../../shared/images";
 
 const now = sql`(unixepoch() * 1000)`;
@@ -121,6 +122,10 @@ export const servers = sqliteTable("servers", {
   excludedContainers: text({ mode: "json" }).$type<string[]>().notNull().default([]),
   /** Replace containers when a newer build of their image is ready, unless a service overrides it. */
   autoUpdate: bool().notNull().default(false),
+  /** Back up a project before one of its services is updated, unless the service overrides it. */
+  backupMode: text().$type<BackupMode>().notNull().default("off"),
+  /** Include mounted folders in these backups, not only volumes. */
+  backupFolders: bool().notNull().default(false),
   createdAt: ts().notNull().default(now),
   updatedAt: ts().notNull().default(now),
 });
@@ -149,6 +154,10 @@ export const agents = sqliteTable("agents", {
   updateCheckedAt: ts(),
   /** Container updates were allowed on the machine. The server cannot change this. */
   canUpdate: bool().notNull().default(false),
+  /** Containers can be started and stopped, which needs an agent newer than 0.2.0 that may update them. */
+  canControl: bool().notNull().default(false),
+  /** Backups were allowed on the machine. The server cannot change this. */
+  canBackup: bool().notNull().default(false),
 });
 
 export const enrollmentTokens = sqliteTable("enrollment_tokens", {
@@ -227,6 +236,8 @@ export const serviceUpdates = sqliteTable(
     service: text().notNull(),
     /** Null uses the server's setting. */
     autoUpdate: bool(),
+    /** Null uses the server's setting. */
+    backupMode: text().$type<BackupMode>(),
     /** rolled_back: the new build did not work, so it is not tried again automatically. Null when all is well. */
     status: text().$type<"updating" | "failed" | "rolled_back">(),
     /** Digest of the build being installed or that failed. */
@@ -237,6 +248,44 @@ export const serviceUpdates = sqliteTable(
     changedAt: ts(),
   },
   (t) => [primaryKey({ columns: [t.serverId, t.project, t.service] })],
+);
+
+/** A backup of a Compose project, or of one container without Compose. */
+export const backups = sqliteTable(
+  "backups",
+  {
+    id: uuid(),
+    /** Null once the server was removed. */
+    serverId: text().references(() => servers.id, { onDelete: "set null" }),
+    serverName: text().notNull(),
+    project: text().notNull(),
+    /** Only set without Compose. */
+    service: text().notNull(),
+    status: text().$type<BackupStatus>().notNull(),
+    /** Folder in the storage. */
+    path: text().notNull(),
+    /** Objects in that folder. While it runs, as many as could be there. */
+    chunks: integer().notNull().default(0),
+    /** Stored size in bytes. */
+    size: integer().notNull().default(0),
+    /** The containers were stopped meanwhile. */
+    stop: bool().notNull(),
+    sources: text({ mode: "json" }).$type<BackupSource[]>().notNull().default([]),
+    /** Mounts with data that were left out. */
+    skipped: text({ mode: "json" }).$type<string[]>().notNull().default([]),
+    /** Builds the services ran, which a restore brings back. */
+    images: text({ mode: "json" }).$type<BackupImage[]>().notNull(),
+    /** The update that waits for this backup, null when it was made by hand. */
+    update: text({ mode: "json" }).$type<{ service: string; image: string; digest: string } | null>(),
+    error: text(),
+    createdAt: ts().notNull().default(now),
+    /** Last sign of progress. */
+    activeAt: ts().notNull().default(now),
+    finishedAt: ts(),
+    restoredAt: ts(),
+    restoreError: text(),
+  },
+  (t) => [index("backups_server_idx").on(t.serverId, t.project)],
 );
 
 /** What the registry offers for an image tag, shared by every server that uses it. */

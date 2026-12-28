@@ -10,6 +10,7 @@ import { agents, servers } from "../db/schema";
 import { env } from "../env";
 import { dropExcluded } from "../images/inventory";
 import { listImages, type ImageView } from "../images/view";
+import { BACKUP_MODES } from "../../shared/backups";
 import { patternsSchema, type Exclusions } from "../../shared/exclude";
 import { compareNames } from "../../shared/sort";
 import { parseBody } from "./util";
@@ -52,9 +53,13 @@ export function listServers() {
     .map((server) => serializeServer(server, images.filter((i) => i.serverId === server.id)));
 }
 
-function composeFile(token: string, allowUpdates: boolean) {
-  const allow = allowUpdates ? '\n      DOCKERUC_ALLOW_UPDATES: "true"' : "";
-  const socket = `/var/run/docker.sock:/var/run/docker.sock${allowUpdates ? "" : ":ro"}`;
+type Permissions = { updates: boolean; backups: boolean };
+
+function composeFile(token: string, { updates, backups }: Permissions) {
+  const allow =
+    (updates ? '\n      DOCKERUC_ALLOW_UPDATES: "true"' : "") +
+    (backups ? '\n      DOCKERUC_ALLOW_BACKUPS: "true"' : "");
+  const socket = `/var/run/docker.sock:/var/run/docker.sock${updates || backups ? "" : ":ro"}`;
   return `services:
   dockeruc-agent:
     image: ${AGENT_IMAGE}
@@ -74,13 +79,18 @@ volumes:
 
 function enrollment(serverId: string) {
   const { token, expiresAt } = createEnrollmentToken(serverId);
-  const command = `curl -fsSL ${SCRIPT_BASE}/install.sh | sh -s -- --server ${env.baseUrl} --token ${token}`;
+  const install = `curl -fsSL ${SCRIPT_BASE}/install.sh | sh -s -- --server ${env.baseUrl} --token ${token}`;
+  const methods = (allow: Permissions) => {
+    const flags = (allow.updates ? " --allow-updates" : "") + (allow.backups ? " --allow-backups" : "");
+    return { command: install + flags, compose: composeFile(token, allow) };
+  };
   return {
     expiresAt,
-    command,
-    compose: composeFile(token, false),
-    /** The same with container updates allowed. */
-    withUpdates: { command: `${command} --allow-updates`, compose: composeFile(token, true) },
+    ...methods({ updates: false, backups: false }),
+    /** The same with permissions. */
+    withUpdates: methods({ updates: true, backups: false }),
+    withBackups: methods({ updates: false, backups: true }),
+    withBoth: methods({ updates: true, backups: true }),
     uninstallCommand: `curl -fsSL ${SCRIPT_BASE}/uninstall.sh | sh`,
   };
 }
@@ -91,6 +101,8 @@ const serverInput = z.object({
   excludedImages: patternsSchema.optional(),
   excludedContainers: patternsSchema.optional(),
   autoUpdate: z.boolean().optional(),
+  backupMode: z.enum(BACKUP_MODES).optional(),
+  backupFolders: z.boolean().optional(),
 });
 
 const unique = (patterns: string[]) => [...new Set(patterns)];
@@ -127,10 +139,10 @@ serverRoutes.patch("/:id", async (c) => {
   if (!server) return c.json({ error: "not found" }, 404);
   const body = await parseBody(c, serverInput);
   if (body instanceof Response) return body;
-  const { name, description, autoUpdate, excludedImages, excludedContainers } = body;
+  const { excludedImages, excludedContainers, ...set } = body;
   let updated = db
     .update(servers)
-    .set({ name, description, autoUpdate, updatedAt: new Date() })
+    .set({ ...set, updatedAt: new Date() })
     .where(eq(servers.id, server.id))
     .returning()
     .get();

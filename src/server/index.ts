@@ -4,6 +4,7 @@ import { bodyLimit } from "hono/body-limit";
 import { agentHub } from "./agents/hub";
 import { startReleaseChecks } from "./agents/releases";
 import { auth, hasAccount } from "./auth/auth";
+import { startBackupChecks } from "./backups/jobs";
 import { COMMIT, VERSION } from "./build-info";
 import { withClientIp } from "./client-ip";
 import { runMigrations } from "./db/client";
@@ -46,6 +47,8 @@ app.get("*", serveWeb);
 const server = Bun.serve({
   port: env.port,
   hostname: "0.0.0.0",
+  // Some requests wait for an agent, for example until a container stopped.
+  idleTimeout: 120,
   fetch: app.fetch,
   websocket: { ...websocket, idleTimeout: 90, sendPings: true, maxPayloadLength: 4 * 1024 * 1024 },
 });
@@ -54,6 +57,7 @@ log.info("listening", { port: server.port, baseUrl: env.baseUrl });
 startReleaseChecks();
 startImageChecks();
 startMaintenance();
+startBackupChecks();
 
 // As the first process of a container, Bun would ignore this and be killed after Docker's 10 seconds.
 process.on("SIGTERM", () => process.exit(0));

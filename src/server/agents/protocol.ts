@@ -18,16 +18,31 @@ import { inventorySchema } from "../../shared/images";
  *   server -> {type:"welcome", serverName}
  *   server -> {type:"command", id, command, payload?}
  *   agent  -> {type:"ack", id, ok, error?, result?}
+ *   agent  -> {type:"call", id, method, params}                 a question during a command, can be repeated
+ *   server -> {type:"reply", id, payload?, error?}
  *   agent  -> {type:"inventory", inventory}                    when connected and after changes
  */
 export const PROTOCOL_VERSION = 1;
 
 /**
- * Commands are fixed operations. They never carry a shell command, path or URL. Only "update-container" has a
- * payload: the service, the image it already uses and the digest of the build to install. The agent refuses it
- * unless container updates were allowed on its machine.
+ * Commands are fixed operations. They never carry a shell command, path or URL. Those
+ * for containers have a payload that names a service or project, and the agent refuses them unless updates or backups
+ * were allowed on its machine:
+ *   update-container   the image a service already uses and the digest of the build to install
+ *   control-container  start, stop or restart
+ *   backup-project     the agent then calls "backup-links" for signed links to the storage
+ *   restore-project    the same, with the builds the backup belongs to
  */
-export const COMMAND_TYPES = ["update", "unpair", "ping", "refresh", "update-container"] as const;
+export const COMMAND_TYPES = [
+  "update",
+  "unpair",
+  "ping",
+  "refresh",
+  "update-container",
+  "control-container",
+  "backup-project",
+  "restore-project",
+] as const;
 export type CommandType = (typeof COMMAND_TYPES)[number];
 
 export function challengeMessage(nonce: string, eph: string): string {
@@ -61,6 +76,8 @@ export const agentInfoSchema = z.object({
   hostname: z.string().max(255),
   mode: z.enum(["binary", "docker"]),
   canUpdate: z.boolean().default(false),
+  canControl: z.boolean().default(false),
+  canBackup: z.boolean().default(false),
 });
 
 export type AgentInfo = z.infer<typeof agentInfoSchema>;
@@ -74,6 +91,12 @@ export const agentMessageSchema = z.discriminatedUnion("type", [
     ok: z.boolean(),
     error: z.string().max(1000).optional(),
     result: z.record(z.string(), z.unknown()).optional(),
+  }),
+  z.object({
+    type: z.literal("call"),
+    id: z.string().max(64),
+    method: z.string().max(64),
+    params: z.record(z.string(), z.unknown()),
   }),
   z.object({ type: z.literal("inventory"), inventory: inventorySchema }),
 ]);

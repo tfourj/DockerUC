@@ -8,7 +8,17 @@ import { serverSigningKey } from "../src/server/secrets";
 import { sha256Hex } from "../src/server/crypto/secretbox";
 import { enrollmentTokens } from "../src/server/db/schema";
 
-const info = { version: "1.0.0", protocol: 1, os: "linux", arch: "amd64", hostname: "nas", canUpdate: false, mode: "binary" as const };
+const info = {
+  version: "1.0.0",
+  protocol: 1,
+  os: "linux",
+  arch: "amd64",
+  hostname: "nas",
+  canUpdate: false,
+  canControl: false,
+  canBackup: false,
+  mode: "binary" as const,
+};
 const newKey = () => generateSigningKey().publicKeyRaw;
 /** Agents send the token without the server key behind the dot. */
 const newToken = (serverId: string, now?: Date) => createEnrollmentToken(serverId, now).token.split(".")[0]!;
