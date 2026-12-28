@@ -22,8 +22,8 @@ agents know the server by.
 
 ## Servers and agents
 
-**`servers`** name, description, whether the agent is online, the Docker version and `docker_error` when the agent
-cannot read Docker.
+**`servers`** name, description, whether the agent is online, the Docker version, `docker_error` when the agent cannot
+read Docker, and the patterns in `excluded_images` and `excluded_containers`.
 
 **`agents`** one per server: `public_key` (Ed25519, signs the handshake), `mode` (`binary` or `docker`), version, os,
 arch, hostname, update state and `auto_update`.

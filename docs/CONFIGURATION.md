@@ -108,6 +108,13 @@ tag like `1.28.4` for images where that happens.
 
 Changes made in the image menu apply on every server that uses the image.
 
+### Exclude images
+
+**Edit** in the server menu lists containers and images DockerUC leaves out on that server, one pattern per line. `*`
+matches any text, so `coolify-*` covers `coolify-db` and `ghcr.io/owner/*` every image of an owner. An image without a
+tag covers all its tags. **Exclude** in an image menu adds a pattern for you, and **Exclude Coolify** adds the containers
+Coolify runs and updates itself. Apps deployed with Coolify stay listed.
+
 ## Private registries
 
 Add the host with a username and access token in **Settings → Registries**. Use `docker.io` for Docker Hub, where a
