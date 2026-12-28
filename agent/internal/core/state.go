@@ -22,6 +22,8 @@ type PersistedState struct {
 	// TokenHash tells a container whether the token in its environment was used already.
 	TokenHash  string `json:"token_hash,omitempty"`
 	EnrolledAt int64  `json:"enrolled_at"`
+	// AllowUpdates lets this agent replace containers with newer builds.
+	AllowUpdates bool `json:"allow_updates,omitempty"`
 }
 
 func (s *PersistedState) privateKey() (ed25519.PrivateKey, error) {

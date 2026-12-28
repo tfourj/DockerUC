@@ -16,15 +16,18 @@ STATE_DIR="/var/lib/dockeruc-agent"
 SERVER=""
 TOKEN=""
 LOCAL_BINARY=""
+ALLOW_UPDATES=""
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 usage() {
   cat <<USAGE
-Usage: install.sh [--server URL] [--token TOKEN] [--release-base URL] [--binary PATH]
+Usage: install.sh [--server URL] [--token TOKEN] [--allow-updates]
+                  [--release-base URL] [--binary PATH]
 
 Installs or upgrades the DockerUC agent and pairs it with your DockerUC server.
+With --allow-updates DockerUC may replace containers on this machine with newer builds.
 Without --token on an already paired machine, only the binary is upgraded.
 USAGE
 }
@@ -35,6 +38,7 @@ while [ $# -gt 0 ]; do
     --token) TOKEN="${2:-}"; shift 2 ;;
     --release-base) RELEASE_BASE="${2:-}"; shift 2 ;;
     --binary) LOCAL_BINARY="${2:-}"; shift 2 ;;
+    --allow-updates) ALLOW_UPDATES="1"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) fail "unknown option: $1 (see --help)" ;;
   esac
@@ -141,7 +145,10 @@ if [ -n "$TOKEN" ]; then
   # Without --release-base the agent updates from the newest agent-vX.Y.Z release on GitHub.
   set -- enroll --server "$SERVER" --token "$TOKEN"
   [ -z "$RELEASE_BASE" ] || set -- "$@" --release-base "$RELEASE_BASE"
+  [ -z "$ALLOW_UPDATES" ] || set -- "$@" --allow-updates
   "$BIN_PATH" "$@"
+elif [ -n "$ALLOW_UPDATES" ]; then
+  "$BIN_PATH" allow-updates on >/dev/null
 fi
 
 # The agent carries its own service file, so updates can refresh it later.

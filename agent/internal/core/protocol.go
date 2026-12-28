@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -46,6 +47,8 @@ type serverMessage struct {
 	AgentID    string `json:"agentId"`
 	ServerName string `json:"serverName"`
 	Error      string `json:"error"`
+	// Payload holds the details of a command, for example which service to update.
+	Payload json.RawMessage `json:"payload"`
 }
 
 // AgentInfo is sent when pairing and with every status message.
@@ -56,6 +59,8 @@ type AgentInfo struct {
 	Arch     string `json:"arch"`
 	Hostname string `json:"hostname"`
 	Mode     Mode   `json:"mode"`
+	// CanUpdate tells the server that the owner of this machine allowed container updates.
+	CanUpdate bool `json:"canUpdate"`
 }
 
 // CurrentInfo describes this agent and its machine.
@@ -68,12 +73,13 @@ func CurrentInfo(c Component) AgentInfo {
 		hostname, _ = os.Hostname()
 	}
 	return AgentInfo{
-		Version:  c.Version,
-		Protocol: ProtocolVersion,
-		OS:       runtime.GOOS,
-		Arch:     runtime.GOARCH,
-		Hostname: hostname,
-		Mode:     c.Mode,
+		Version:   c.Version,
+		Protocol:  ProtocolVersion,
+		OS:        runtime.GOOS,
+		Arch:      runtime.GOARCH,
+		Hostname:  hostname,
+		Mode:      c.Mode,
+		CanUpdate: c.CanUpdate,
 	}
 }
 

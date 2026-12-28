@@ -48,6 +48,7 @@ func component(client *docker.Client) core.Component {
 	// Set in the agent's image.
 	if os.Getenv("DOCKERUC_AGENT_MODE") == string(core.ModeDocker) {
 		c.Mode = core.ModeDocker
+		c.CanUpdate = os.Getenv("DOCKERUC_ALLOW_UPDATES") == "true"
 		// A container's own hostname is its id.
 		c.Hostname = sync.OnceValue(func() string {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -64,10 +65,49 @@ func main() {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
-	core.Main(component(client), "reports Docker images to DockerUC", func() core.Options {
+	core.Main(component(client), "reports Docker images to DockerUC", func(c core.Component) core.Options {
 		r := &reporter{read: client.Inventory, now: time.Now}
-		return core.Options{Handlers: map[string]core.Handler{"refresh": r.refresh}, Loop: r.loop}
+		return core.Options{
+			Handlers:  map[string]core.Handler{"refresh": r.refresh},
+			Slow:      map[string]core.Handler{"update-container": updateContainer(client, r, c.CanUpdate)},
+			Connected: recoverUpdates(client, c.CanUpdate),
+			Loop:      r.loop,
+		}
 	})
+}
+
+var errNotAllowed = errors.New("container updates are not allowed on this machine")
+
+// updateContainer replaces a service's containers with the build the server names, if the owner allowed updates.
+func updateContainer(client *docker.Client, r *reporter, allowed bool) core.Handler {
+	return func(ctx context.Context, payload json.RawMessage) (core.Reply, error) {
+		if !allowed {
+			return core.Reply{}, errNotAllowed
+		}
+		var target docker.Target
+		if err := json.Unmarshal(payload, &target); err != nil {
+			return core.Reply{}, errors.New("the command is incomplete")
+		}
+		outcome, err := client.Update(ctx, target)
+		if err != nil {
+			log.Printf("could not update %s: %v", target.Service, err)
+		}
+		if _, reportErr := r.report(ctx, true); reportErr != nil {
+			log.Printf("could not report after the update: %v", reportErr)
+		}
+		return core.Reply{Result: map[string]any{"updated": outcome.Updated, "rolledBack": outcome.RolledBack}}, err
+	}
+}
+
+func recoverUpdates(client *docker.Client, allowed bool) func(context.Context) {
+	return func(ctx context.Context) {
+		if !allowed {
+			return
+		}
+		if err := client.Recover(ctx); err != nil {
+			log.Printf("could not finish an earlier update: %v", err)
+		}
+	}
 }
 
 type inventoryMessage struct {
@@ -151,7 +191,7 @@ func (r *reporter) loop(ctx context.Context, send func(any) error) {
 	}
 }
 
-func (r *reporter) refresh(ctx context.Context) (core.Reply, error) {
+func (r *reporter) refresh(ctx context.Context, _ json.RawMessage) (core.Reply, error) {
 	inv, err := r.report(ctx, true)
 	if err == nil && inv.Error != "" {
 		err = errors.New(inv.Error)

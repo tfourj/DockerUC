@@ -86,7 +86,7 @@ func TestRefreshStatesDockerErrors(t *testing.T) {
 		now:  time.Now,
 		send: func(any) error { return nil },
 	}
-	if _, err := r.refresh(t.Context()); err == nil {
+	if _, err := r.refresh(t.Context(), nil); err == nil {
 		t.Fatal("no error")
 	}
 }

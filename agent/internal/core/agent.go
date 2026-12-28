@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -27,7 +28,7 @@ type Reply struct {
 }
 
 // Handler runs one command type. Handlers are fixed operations: the server never supplies a command, path or URL.
-type Handler func(ctx context.Context) (Reply, error)
+type Handler func(ctx context.Context, payload json.RawMessage) (Reply, error)
 
 // Options configure an Agent.
 type Options struct {
@@ -36,6 +37,10 @@ type Options struct {
 	State     *PersistedState
 	// Handlers for the component's own commands. ping, update and unpair are built in.
 	Handlers map[string]Handler
+	// Slow handlers can take minutes. They run one at a time and finish even when the connection is lost.
+	Slow map[string]Handler
+	// Connected runs once, before any slow command, when the server accepted this agent for the first time.
+	Connected func(ctx context.Context)
 	// Update installs a newer release. Defaults to the GitHub release lookup.
 	Update func() (UpdateOutcome, error)
 	// Exit ends the process. Defaults to os.Exit.
@@ -46,10 +51,14 @@ type Options struct {
 
 // Agent keeps the connection to the server and runs its commands.
 type Agent struct {
-	opts      Options
-	key       ed25519.PrivateKey
-	server    ed25519.PublicKey
-	commandMu sync.Mutex
+	opts   Options
+	key    ed25519.PrivateKey
+	server ed25519.PublicKey
+	// busy is held by everything that must not overlap: container updates, updates of the agent and unpairing.
+	busy      sync.Mutex
+	connected sync.Once
+	// done keeps the answers of slow commands, which the server sends again when the connection was lost.
+	done map[string]ackMsg
 }
 
 // NewAgent checks the stored keys and prepares an agent.
@@ -65,7 +74,7 @@ func NewAgent(opts Options) (*Agent, error) {
 	if opts.Exit == nil {
 		opts.Exit = os.Exit
 	}
-	return &Agent{opts: opts, key: key, server: server}, nil
+	return &Agent{opts: opts, key: key, server: server, done: map[string]ackMsg{}}, nil
 }
 
 // Run keeps a connection open, reconnecting with jittered backoff.
@@ -130,11 +139,12 @@ func (a *Agent) session(ctx context.Context) error {
 		switch msg.Type {
 		case "welcome":
 			log.Printf("connected to %s as %q", a.opts.State.ServerURL, msg.ServerName)
+			a.connected.Do(func() { a.onConnected(ctx) })
 			if a.opts.Loop != nil {
 				go a.opts.Loop(ctx, func(v any) error { return conn.write(ctx, v) })
 			}
 		case "command":
-			go a.handleCommand(ctx, conn, msg.ID, msg.Command)
+			go a.handleCommand(ctx, conn, msg)
 		}
 	}
 }
@@ -155,45 +165,85 @@ func (a *Agent) statusLoop(ctx context.Context, conn *secureConn) {
 	}
 }
 
-func (a *Agent) handler(command string) (Handler, bool) {
-	switch command {
-	case "ping":
-		return func(context.Context) (Reply, error) { return Reply{}, nil }, true
-	case "update":
-		return a.update, true
-	case "unpair":
-		return a.unpair, true
+// slowTime limits a slow command, which could otherwise block all later ones.
+const slowTime = 20 * time.Minute
+
+func (a *Agent) onConnected(ctx context.Context) {
+	if a.opts.Connected == nil {
+		return
 	}
-	handler, ok := a.opts.Handlers[command]
-	return handler, ok
+	// Taken here, so that no command which arrives next is faster.
+	a.busy.Lock()
+	go func() {
+		defer a.busy.Unlock()
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), slowTime)
+		defer cancel()
+		a.opts.Connected(ctx)
+	}()
 }
 
-func (a *Agent) handleCommand(ctx context.Context, conn *secureConn, id, command string) {
-	a.commandMu.Lock()
-	defer a.commandMu.Unlock()
+func (a *Agent) handleCommand(ctx context.Context, conn *secureConn, msg serverMessage) {
 	var reply Reply
-	err := fmt.Errorf("unsupported command %q", command)
-	if handler, ok := a.handler(command); ok {
-		reply, err = handler(ctx)
-	}
-	msg := ackMsg{Type: "ack", ID: id, OK: err == nil, Result: reply.Result}
-	if err != nil {
-		msg.Error = err.Error()
-		if len(msg.Error) > 900 {
-			msg.Error = msg.Error[:900]
+	var ack ackMsg
+	handler, quick := a.opts.Handlers[msg.Command]
+	slow, isSlow := a.opts.Slow[msg.Command]
+	switch {
+	case msg.Command == "ping":
+		ack = newAck(msg.ID, reply, nil)
+	case msg.Command == "update" || msg.Command == "unpair":
+		a.busy.Lock()
+		defer a.busy.Unlock()
+		handler = a.unpair
+		if msg.Command == "update" {
+			handler = a.update
 		}
+		reply, ack = run(ctx, handler, msg)
+	case isSlow:
+		a.busy.Lock()
+		defer a.busy.Unlock()
+		known, ok := a.done[msg.ID]
+		if !ok {
+			slowCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), slowTime)
+			defer cancel()
+			reply, known = run(slowCtx, slow, msg)
+			if len(a.done) >= 100 {
+				clear(a.done)
+			}
+			a.done[msg.ID] = known
+		}
+		ack = known
+	case quick:
+		reply, ack = run(ctx, handler, msg)
+	default:
+		ack = newAck(msg.ID, reply, fmt.Errorf("unsupported command %q", msg.Command))
 	}
-	if writeErr := conn.write(ctx, msg); writeErr != nil {
-		log.Printf("could not acknowledge %s: %v", command, writeErr)
+	if err := conn.write(ctx, ack); err != nil {
+		log.Printf("could not acknowledge %s: %v", msg.Command, err)
 	}
-	if err == nil && reply.After != nil {
+	if ack.OK && reply.After != nil {
 		reply.After()
 	}
 }
 
-func (a *Agent) update(context.Context) (Reply, error) {
+func run(ctx context.Context, handler Handler, msg serverMessage) (Reply, ackMsg) {
+	reply, err := handler(ctx, msg.Payload)
+	return reply, newAck(msg.ID, reply, err)
+}
+
+func newAck(id string, reply Reply, err error) ackMsg {
+	ack := ackMsg{Type: "ack", ID: id, OK: err == nil, Result: reply.Result}
+	if err != nil {
+		ack.Error = err.Error()
+		if len(ack.Error) > 900 {
+			ack.Error = ack.Error[:900]
+		}
+	}
+	return ack
+}
+
+func (a *Agent) update(context.Context, json.RawMessage) (Reply, error) {
 	if a.opts.Component.Mode == ModeDocker {
-		return Reply{}, errors.New("pull the new agent image to update this agent")
+		return Reply{}, errors.New("this agent is updated with its image")
 	}
 	log.Print("update requested")
 	update := a.opts.Update
@@ -218,7 +268,7 @@ func (a *Agent) update(context.Context) (Reply, error) {
 	return reply, nil
 }
 
-func (a *Agent) unpair(context.Context) (Reply, error) {
+func (a *Agent) unpair(context.Context, json.RawMessage) (Reply, error) {
 	log.Print("unpaired by server, removing local pairing state")
 	return Reply{After: func() {
 		time.Sleep(500 * time.Millisecond)

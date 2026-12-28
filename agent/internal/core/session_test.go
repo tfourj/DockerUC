@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -147,7 +148,7 @@ func TestEnrollThenRunCommands(t *testing.T) {
 		t.Fatalf("got %+v", st)
 	}
 	a, err := NewAgent(Options{Component: testComponent, Store: store, State: st, Handlers: map[string]Handler{
-		"refresh": func(context.Context) (Reply, error) { return Reply{}, nil },
+		"refresh": func(context.Context, json.RawMessage) (Reply, error) { return Reply{}, nil },
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -200,5 +201,62 @@ func TestContainerKeepsPairingWhenTokenIsUsed(t *testing.T) {
 	t.Setenv("DOCKERUC_TOKEN", "")
 	if _, err := enrollFromEnv(t.Context(), testComponent, store, nil); err == nil {
 		t.Fatal("started without a token")
+	}
+}
+
+func TestSlowCommandSurvivesReconnect(t *testing.T) {
+	_, key, _ := ed25519.GenerateKey(rand.Reader)
+	acks := make(chan map[string]any, 1)
+	started := make(chan struct{}, 2)
+	var sessions atomic.Int32
+	url := fakeServer(t, key, func(ctx context.Context, conn *secureConn) {
+		var msg map[string]any
+		if conn.read(ctx, &msg) != nil {
+			return
+		}
+		if msg["type"] == "enroll" {
+			_ = conn.write(ctx, map[string]any{"type": "enrolled", "agentId": "a1", "serverName": "nas"})
+			return
+		}
+		session := sessions.Add(1)
+		_ = conn.write(ctx, map[string]any{"type": "welcome", "serverName": "nas"})
+		payload := map[string]any{"service": "web"}
+		_ = conn.write(ctx, map[string]any{"type": "command", "id": "1", "command": "slow", "payload": payload})
+		if session == 1 {
+			<-started
+			return // the connection is lost while the command runs
+		}
+		ack := map[string]any{}
+		if conn.read(ctx, &ack) == nil {
+			acks <- ack
+		}
+		<-ctx.Done()
+	})
+	st, err := enroll(t.Context(), testComponent, &StateStore{Dir: t.TempDir()}, url, installToken(key), DefaultReleaseBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := NewAgent(Options{Component: testComponent, State: st, Slow: map[string]Handler{
+		"slow": func(ctx context.Context, payload json.RawMessage) (Reply, error) {
+			started <- struct{}{}
+			time.Sleep(200 * time.Millisecond)
+			return Reply{Result: map[string]any{"payload": string(payload)}}, ctx.Err()
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go a.Run(t.Context())
+	select {
+	case ack := <-acks:
+		result, _ := ack["result"].(map[string]any)
+		if ack["ok"] != true || result["payload"] != `{"service":"web"}` {
+			t.Errorf("got %v", ack)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("no answer")
+	}
+	if len(started) != 0 {
+		t.Error("the command ran twice")
 	}
 }

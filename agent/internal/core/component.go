@@ -21,6 +21,8 @@ type Component struct {
 	Name    string
 	Version string
 	Mode    Mode
+	// CanUpdate allows replacing containers. It is only ever set on the machine itself, never by the server.
+	CanUpdate bool
 	// Hostname names the machine when it differs from the process, as in a container. May be nil or return "".
 	Hostname func() string
 	// TagPrefix selects this component's GitHub releases, for example agent-v.
