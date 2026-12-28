@@ -136,6 +136,56 @@ describe("image checks", () => {
     expect((await lookUp(row!, "digest", registry(OLD))).newestTag).toBeNull();
   });
 
+  test("the wait starts when latest moves, and again when it moves once more", async () => {
+    report([item()]);
+    const built = new Date("2026-01-01T00:00:00Z");
+    const fake = (digest: string) =>
+      ({
+        digest: async () => digest,
+        tags: async () => [],
+        meta: async () => ({ labels: {}, env: {}, createdAt: built }),
+      }) as unknown as RegistryClient;
+    const start = Date.now();
+    // The build date counts at the first check, there is nothing to compare with.
+    const first = await lookUp(imageRows([KEY])[0]!, "major", fake(NEW));
+    expect(first.digestSince).toEqual(built);
+    checked(first);
+    expect((await lookUp(imageRows([KEY])[0]!, "major", fake(NEW))).digestSince).toEqual(built);
+    const moved = await lookUp(imageRows([KEY])[0]!, "major", fake(`sha256:${"c".repeat(64)}`));
+    expect(moved.digestSince!.getTime()).toBeGreaterThanOrEqual(start);
+  });
+
+  test("a waiting update is sent once it is old enough", () => {
+    updateSettings({ minAgeDays: 1 });
+    report([item()]);
+    checked({ digest: NEW, version: "1.29.0", digestSince: new Date() });
+    notifyUpdates([KEY]);
+    expect(listImages(serverId)[0]!.status).toBe("waiting");
+    expect(eventsOf("update_available").length).toBe(0);
+    checked({ digestSince: new Date(Date.now() - 25 * 3600_000) });
+    notifyUpdates([KEY]);
+    expect(eventsOf("update_available").length).toBe(1);
+  });
+
+  test("finds the version of latest from a tag with the same digest", async () => {
+    report([item({ env: {} })]);
+    const digests: Record<string, string> = { latest: OLD, "1.29.0-rc.0": NEW, "1.28.4": OLD };
+    const fake = {
+      digest: async (_repo: unknown, tag: string) => digests[tag],
+      tags: async () => Object.keys(digests),
+      meta: async () => ({ labels: {}, env: {}, createdAt: null }),
+    } as unknown as RegistryClient;
+    expect(await lookUp(imageRows([KEY])[0]!, "major", fake)).toMatchObject({ version: "1.28.4" });
+  });
+
+  test("a tag pinned to a digest still gets newer versions", async () => {
+    report([item({ image: `nginx:1.27.3@${OLD}` })]);
+    const pinned = "docker.io/library/nginx:1.27.3";
+    const remote = await lookUp(imageRows([pinned])[0]!, "major", registry(OLD));
+    db.update(images).set({ ...remote, newestSince: null, checkedAt: new Date() }).where(eq(images.key, pinned)).run();
+    expect(listImages(serverId)[0]).toMatchObject({ status: "update", current: "1.27.3", latest: "1.28.0" });
+  });
+
   test("images are checked together once one is due", () => {
     const at = (minutes: number) => new Date(1_000_000_000 - minutes * 60_000);
     const rows = [

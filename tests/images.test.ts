@@ -4,10 +4,12 @@ import {
   evaluateImage,
   imageKey,
   imageVersion,
+  isPrerelease,
   newestTag,
   parseImageRef,
   parseTag,
   registryUrl,
+  versionTagsFor,
   type RemoteImage,
 } from "../src/shared/images";
 
@@ -68,6 +70,31 @@ describe("version tags", () => {
   });
 });
 
+describe("pre-releases", () => {
+  const tags = ["1.28.4", "1.29.0-rc.0", "1.29.0-rc.1", "1.29.0-beta.3", "1.29.0-rc.2-ee", "1.28.5-alpine"];
+
+  test("are only offered when asked for or already running one", () => {
+    expect(newestTag("1.28.3", tags, "major")).toBe("1.28.4");
+    expect(newestTag("1.28.3", tags, "major", true)).toBe("1.29.0-rc.1");
+    expect(newestTag("1.29.0-beta.3", tags, "major")).toBe("1.29.0-rc.1");
+    expect(newestTag("1.29.0-rc.1", tags, "major")).toBeNull();
+    expect(newestTag("1.29.0-rc.1", [...tags, "1.29.0"], "major")).toBe("1.29.0");
+  });
+
+  test("are told apart from variants", () => {
+    for (const version of ["1.29.0-rc.0", "1.2.0rc1", "v2-beta", "nightly"]) expect(isPrerelease(version)).toBe(true);
+    for (const version of ["1.29.0", "1.29-alpine", "1.2.3-perl", null]) expect(isPrerelease(version)).toBe(false);
+  });
+
+  test("version tags that can be the same image as latest", () => {
+    const all = ["1", "1.29", "1.29.0", "1.29.0-rc.0", "1.28.4", "1.29.0-alpine", "ee-1.29.0", "v1.30.0", "latest"];
+    expect(versionTagsFor("latest", all, 4)).toEqual(["v1.30.0", "1.29.0", "1.29", "1.29.0-rc.0"]);
+    expect(versionTagsFor("latest-alpine", all, 4)).toEqual(["1.29.0-alpine"]);
+    expect(versionTagsFor("ee-latest", all, 4)).toEqual(["ee-1.29.0"]);
+    expect(versionTagsFor("main", all, 4)).toEqual([]);
+  });
+});
+
 describe("version of an image", () => {
   const meta = (labels = {}, env = {}) => ({ labels, env });
 
@@ -97,6 +124,10 @@ describe("update decision", () => {
     checkedAt: new Date(),
     ignored: false,
     skippedTarget: null,
+    prereleases: false,
+    digestSince: null,
+    newestSince: null,
+    minAgeDays: 1,
   };
 
   test("current, newer tag and rebuilt tag", () => {
@@ -113,6 +144,28 @@ describe("update decision", () => {
     const skipped = { ...remote, newestTag: "1.29.0", skippedTarget: "tag:1.29.0" };
     expect(evaluateImage(installed, skipped).status).toBe("skipped");
     expect(evaluateImage(installed, { ...skipped, newestTag: "1.29.1" }).status).toBe("update");
+  });
+
+  test("an update waits until it is old enough", () => {
+    const now = Date.now();
+    const hoursAgo = (hours: number) => new Date(now - hours * 3600_000);
+    const tag = { ...remote, newestTag: "1.29.0", newestSince: hoursAgo(20) };
+    const waiting = evaluateImage(installed, tag, now);
+    expect(waiting).toMatchObject({ status: "waiting", latest: "1.29.0", readyAt: new Date(now + 4 * 3600_000) });
+    expect(evaluateImage(installed, { ...tag, newestSince: hoursAgo(25) }, now).status).toBe("update");
+    expect(evaluateImage(installed, { ...tag, minAgeDays: 0 }, now).status).toBe("update");
+    const rebuild = { ...remote, digest: NEWER, digestSince: hoursAgo(1) };
+    expect(evaluateImage(installed, rebuild, now).status).toBe("waiting");
+  });
+
+  test("latest pointing at a pre-release is held back", () => {
+    const latest = { image: "app", tag: "latest", digests: [DIGEST], version: "1.28.4" };
+    const rc = { ...remote, digest: NEWER, version: "1.29.0-rc.0" };
+    expect(evaluateImage(latest, rc)).toMatchObject({ status: "prerelease", latest: "1.29.0-rc.0" });
+    expect(evaluateImage(latest, { ...rc, prereleases: true }).status).toBe("update");
+    expect(evaluateImage({ ...latest, version: "1.28.0-rc.1" }, rc).status).toBe("update");
+    expect(evaluateImage({ ...latest, tag: "nightly" }, rc).status).toBe("update");
+    expect(evaluateImage(latest, { ...rc, version: "1.29.0" }).status).toBe("update");
   });
 
   test("images without anything to compare", () => {

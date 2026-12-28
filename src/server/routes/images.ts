@@ -5,7 +5,7 @@ import { db } from "../db/client";
 import { images } from "../db/schema";
 import { checkImages, checkProgress } from "../images/checker";
 import { imageRows, listImages, usedImageKeys } from "../images/view";
-import { TAG_POLICIES } from "../../shared/images";
+import { MAX_AGE_DAYS, TAG_POLICIES } from "../../shared/images";
 import { parseBody } from "./util";
 
 export const imageRoutes = new Hono();
@@ -30,6 +30,8 @@ const settingsSchema = z.object({
   policy: z.enum(TAG_POLICIES).nullable().optional(),
   ignored: z.boolean().optional(),
   skippedTarget: z.string().max(200).nullable().optional(),
+  prereleases: z.boolean().optional(),
+  minAgeDays: z.number().int().min(0).max(MAX_AGE_DAYS).nullable().optional(),
 });
 
 /** How one image is checked, on every server that uses it. */
@@ -41,6 +43,7 @@ imageRoutes.patch("/settings", async (c) => {
   if (!row) return c.json({ error: "not found" }, 404);
   if (Object.keys(set).length) db.update(images).set(set).where(eq(images.key, key)).run();
   const policyChanged = body.policy !== undefined && body.policy !== row.policy;
-  if (policyChanged || (row.ignored && body.ignored === false)) void checkImages([key]);
+  const prereleasesChanged = body.prereleases !== undefined && body.prereleases !== row.prereleases;
+  if (policyChanged || prereleasesChanged || (row.ignored && body.ignored === false)) void checkImages([key]);
   return c.json({ ok: true });
 });

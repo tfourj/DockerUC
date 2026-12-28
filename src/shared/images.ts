@@ -92,20 +92,37 @@ export type TagVersion = {
   prefix: string;
   /** Numeric parts, for example [1, 25, 3]. */
   parts: number[];
+  /** Pre-release part, for example { name: "rc", parts: [1] }. Null for a stable version. */
+  pre: { name: string; parts: number[] } | null;
+  /** Variant without the pre-release part, for example "-alpine3.20". */
   suffix: string;
   /** Prefix, number of parts and suffix without its numbers. Only tags of the same shape are compared. */
   shape: string;
 };
 
+const PRE_NAMES = "alpha|beta|rc|pre|prerelease|preview|nightly|canary|snapshot|unstable";
+const PRE_SUFFIX = new RegExp(`[-+_.](${PRE_NAMES})[-.]?(\\d*(?:\\.\\d+)*)(?=$|[-+_.])`, "i");
+const PRE_VERSION = new RegExp(`(?<![a-z])(${PRE_NAMES})(?![a-z])`, "i");
+
+/** True for versions like "1.29.0-rc.0", "nightly" or "1.2.0rc1". */
+export function isPrerelease(version: string | null): boolean {
+  return version !== null && PRE_VERSION.test(version);
+}
+
+const numbersIn = (text: string) => (text.match(/\d+/g) ?? []).map(Number);
+
 /** "1.25.3-alpine3.20", "v2.1", "16". Null for tags that are not versions, like "latest" or a commit. */
 export function parseTag(tag: string): TagVersion | null {
   const match = /^((?:[a-z]+[-_])*(?:[a-z]+)?)(\d+(?:\.\d+){0,3})([-+_].+)?$/i.exec(tag);
   if (!match) return null;
-  const [, prefix = "", numbers = "", suffix = ""] = match;
-  if (/^(sha|git|commit|pr|build)[-_]?$/i.test(prefix) || /^[-_][a-f0-9]{7,40}$/.test(suffix)) return null;
+  const [, prefix = "", numbers = "", rest = ""] = match;
+  if (/^(sha|git|commit|pr|build)[-_]?$/i.test(prefix) || /^[-_][a-f0-9]{7,40}$/.test(rest)) return null;
   const parts = numbers.split(".").map(Number);
   if (parts.some((part) => !Number.isSafeInteger(part))) return null;
-  return { prefix, parts, suffix, shape: `${prefix}|${parts.length}|${suffix.replace(/\d+/g, "#")}` };
+  const found = PRE_SUFFIX.exec(rest);
+  const pre = found && { name: found[1]!.toLowerCase(), parts: numbersIn(found[2]!) };
+  const suffix = found ? rest.replace(found[0], "") : rest;
+  return { prefix, parts, pre, suffix, shape: `${prefix}|${parts.length}|${suffix.replace(/\d+/g, "#")}` };
 }
 
 function compareParts(a: number[], b: number[]): number {
@@ -116,11 +133,17 @@ function compareParts(a: number[], b: number[]): number {
   return 0;
 }
 
-const suffixParts = (tag: TagVersion) => (tag.suffix.match(/\d+/g) ?? []).map(Number);
+/** A stable version comes after its pre-releases, and "rc" after "beta". */
+function comparePre(a: TagVersion["pre"], b: TagVersion["pre"]): number {
+  if (!a || !b) return Number(!a) - Number(!b);
+  if (a.name !== b.name) return a.name < b.name ? -1 : 1;
+  return compareParts(a.parts, b.parts);
+}
 
 /** Orders two tags of the same shape by version, then by the numbers in their suffix. */
 export function compareTags(a: TagVersion, b: TagVersion): number {
-  return compareParts(a.parts, b.parts) || compareParts(suffixParts(a), suffixParts(b));
+  const byVersion = compareParts(a.parts, b.parts) || comparePre(a.pre, b.pre);
+  return byVersion || compareParts(numbersIn(a.suffix), numbersIn(b.suffix));
 }
 
 /** Which newer version tags count: any, only the same major, only the same minor, or none (rebuilds only). */
@@ -141,8 +164,11 @@ function allowedBy(policy: TagPolicy, from: TagVersion, to: TagVersion): boolean
   return policy === "minor" || from.parts[1] === to.parts[1];
 }
 
-/** The newest tag of the same shape that the policy allows, or null when `current` is the newest. */
-export function newestTag(current: string, tags: string[], policy: TagPolicy): string | null {
+/**
+ * The newest tag of the same shape that the policy allows, or null when `current` is the newest.
+ * Pre-releases count only when asked for, or when `current` is one itself.
+ */
+export function newestTag(current: string, tags: string[], policy: TagPolicy, prereleases = false): string | null {
   const from = parseTag(current);
   if (!from) return null;
   let best = from;
@@ -150,6 +176,7 @@ export function newestTag(current: string, tags: string[], policy: TagPolicy): s
   for (const tag of tags) {
     const candidate = parseTag(tag);
     if (!candidate || candidate.shape !== from.shape || !allowedBy(policy, from, candidate)) continue;
+    if (candidate.pre && !prereleases && !from.pre) continue;
     // Some images mix versions with dates or build numbers, for example "2.4" and "20240101".
     if (from.parts[0]! < 1000 && candidate.parts[0]! >= 1000) continue;
     if (compareTags(candidate, best) > 0) {
@@ -158,6 +185,33 @@ export function newestTag(current: string, tags: string[], policy: TagPolicy): s
     }
   }
   return bestTag;
+}
+
+const CHANNEL = /(?<![a-z0-9])(latest|stable)(?![a-z0-9])/i;
+
+/** Tags like "latest" move with releases, and are expected to point at a stable one. */
+export function expectsStable(tag: string): boolean {
+  const version = parseTag(tag);
+  return version ? !version.pre : CHANNEL.test(tag);
+}
+
+/** The newest full version tags that "latest" or "latest-alpine" could be the same image as, newest first. */
+export function versionTagsFor(channel: string, tags: string[], limit: number): string[] {
+  if (parseTag(channel) || !CHANNEL.test(channel)) return [];
+  const at = channel.search(CHANNEL);
+  const prefix = channel.slice(0, at);
+  const suffix = channel.slice(at).replace(CHANNEL, "");
+  return tags
+    .map((tag) => ({ tag, version: parseTag(tag) }))
+    .filter((t): t is { tag: string; version: TagVersion } => {
+      const { version } = t;
+      if (!version || version.parts.length < 2 || version.parts[0]! >= 1000) return false;
+      return version.prefix.replace(/v$/i, "") === prefix && version.suffix === suffix;
+    })
+    // "1.29.0" says more than "1.29", which is the same image.
+    .sort((a, b) => compareTags(b.version, a.version) || b.version.parts.length - a.version.parts.length)
+    .slice(0, limit)
+    .map((t) => t.tag);
 }
 
 export type UpdateLevel = "major" | "minor" | "patch" | "rebuild";
@@ -249,13 +303,34 @@ export type RemoteImage = {
   ignored: boolean;
   /** An update the user chose to skip. */
   skippedTarget: string | null;
+  /** Report pre-releases too. */
+  prereleases: boolean;
+  /** Since when the tag points at `digest`, and since when `newestTag` exists. Null when not known. */
+  digestSince: Date | null;
+  newestSince: Date | null;
+  /** Days without a newer release before an update is reported. */
+  minAgeDays: number;
 };
 
 /**
- * update: something newer exists. pinned: only a digest is given. local: built on the server.
+ * update: something newer exists. waiting: it is not old enough yet. prerelease: the tag moved to a pre-release.
+ * pinned: only a digest is given. local: built on the server.
  * unknown: not checked yet. error: the registry could not be read.
  */
-export type ImageStatus = "update" | "current" | "skipped" | "ignored" | "pinned" | "local" | "unknown" | "error";
+export type ImageStatus =
+  | "update"
+  | "waiting"
+  | "prerelease"
+  | "current"
+  | "skipped"
+  | "ignored"
+  | "pinned"
+  | "local"
+  | "unknown"
+  | "error";
+
+const DAY = 86_400_000;
+export const MAX_AGE_DAYS = 90;
 
 export type Evaluation = {
   status: ImageStatus;
@@ -264,9 +339,15 @@ export type Evaluation = {
   latest: string | null;
   /** Identifies the update, so it is notified and skipped once. */
   target: string | null;
+  /** When a waiting update is old enough. */
+  readyAt: Date | null;
 };
 
-export function evaluateImage(installed: InstalledImage, remote: RemoteImage | null): Evaluation {
+export function evaluateImage(
+  installed: InstalledImage,
+  remote: RemoteImage | null,
+  now = Date.now(),
+): Evaluation {
   const current = installed.version ?? installed.tag;
   const result = (status: ImageStatus, extra: Partial<Evaluation> = {}): Evaluation => ({
     status,
@@ -274,6 +355,7 @@ export function evaluateImage(installed: InstalledImage, remote: RemoteImage | n
     current,
     latest: null,
     target: null,
+    readyAt: null,
     ...extra,
   });
 
@@ -282,15 +364,23 @@ export function evaluateImage(installed: InstalledImage, remote: RemoteImage | n
   if (remote?.ignored) return result("ignored");
   if (!remote?.checkedAt) return result("unknown");
 
-  const found = (extra: Partial<Evaluation>) =>
-    result(extra.target === remote.skippedTarget ? "skipped" : "update", extra);
+  const found = (extra: Partial<Evaluation>, since: Date | null) => {
+    if (extra.target === remote.skippedTarget) return result("skipped", extra);
+    const readyAt = since && new Date(since.getTime() + remote.minAgeDays * DAY);
+    if (readyAt && readyAt.getTime() > now) return result("waiting", { ...extra, readyAt });
+    return result("update", extra);
+  };
   if (remote.newestTag) {
     const { newestTag: latest } = remote;
     const level = updateLevel(installed.tag, latest);
-    return found({ level, current: installed.tag, latest, target: `tag:${latest}` });
+    return found({ level, current: installed.tag, latest, target: `tag:${latest}` }, remote.newestSince);
   }
   if (remote.digest && !installed.digests.includes(remote.digest)) {
-    return found({ level: "rebuild", latest: remote.version, target: remote.digest });
+    const extra = { level: "rebuild", latest: remote.version, target: remote.digest } as const;
+    const unwanted = !remote.prereleases && expectsStable(installed.tag) && isPrerelease(remote.version);
+    // Someone already running a pre-release gets the next one too.
+    if (unwanted && !isPrerelease(installed.version)) return result("prerelease", extra);
+    return found(extra, remote.digestSince);
   }
   if (remote.error) return result("error");
   return result("current", { latest: remote.version ?? current });

@@ -100,6 +100,8 @@ export function saveInventory(serverId: string, inventory: Inventory, now = new 
         tx.insert(containers).values(row).onConflictDoNothing().run();
         continue;
       }
+      // A version found from the registry's tags is kept as long as the image stays the same.
+      if (before.imageId === row.imageId) row.version ??= before.version;
       tx.update(containers).set(row).where(eq(containers.id, before.id)).run();
       const replaced = before.imageId !== row.imageId;
       if (replaced && sameRepository(before.image, row.image)) updated.push({ before, after: row });

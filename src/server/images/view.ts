@@ -1,6 +1,7 @@
 import { eq, inArray } from "drizzle-orm";
 import { db } from "../db/client";
 import { containers, images, servers } from "../db/schema";
+import { getSettings } from "../settings";
 import { evaluateImage, parseImageRef, registryUrl } from "../../shared/images";
 import { compareNames } from "../../shared/sort";
 
@@ -8,7 +9,8 @@ export type ContainerRow = typeof containers.$inferSelect;
 export type ImageRow = typeof images.$inferSelect;
 
 export function evaluateRow(container: ContainerRow, image: ImageRow | null) {
-  return evaluateImage(container, image);
+  const remote = image && { ...image, minAgeDays: image.minAgeDays ?? getSettings().minAgeDays };
+  return evaluateImage(container, remote);
 }
 
 /** A service with its image and update state, for the UI. */
@@ -27,6 +29,8 @@ function serialize(container: ContainerRow, serverName: string, image: ImageRow 
     policy: image?.policy ?? null,
     ignored: image?.ignored ?? false,
     skippedTarget: image?.skippedTarget ?? null,
+    prereleases: image?.prereleases ?? false,
+    minAgeDays: image?.minAgeDays ?? null,
   };
 }
 

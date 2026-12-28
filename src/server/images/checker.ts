@@ -1,4 +1,4 @@
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "../db/client";
 import { containers, images } from "../db/schema";
 import { emitEvent } from "../events";
@@ -6,7 +6,7 @@ import { createLogger } from "../logger";
 import { registryAuth } from "../registry/auth";
 import { RegistryClient } from "../registry/client";
 import { getSettings } from "../settings";
-import { imageVersion, newestTag, parseTag, type TagPolicy } from "../../shared/images";
+import { imageVersion, newestTag, parseTag, versionTagsFor, type TagPolicy } from "../../shared/images";
 import { notifyUpdates } from "./notify";
 import { imageRows, usedImageKeys, type ImageRow } from "./view";
 
@@ -21,7 +21,13 @@ const FAILURES_BEFORE_EVENT = 3;
 
 const client = new RegistryClient(registryAuth);
 
-type Remote = Pick<ImageRow, "digest" | "version" | "createdAt" | "newestTag">;
+/** Version tags compared with "latest" when the image does not state its version. */
+const VERSION_TAG_LOOKUPS = 5;
+
+type Remote = Pick<ImageRow, "digest" | "version" | "createdAt" | "newestTag" | "digestSince" | "newestSince">;
+
+const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const past = (date: Date | null) => (date && date.getTime() < Date.now() ? date : new Date());
 
 /** Version and build date behind a digest. Known from a server that already runs it, else read from the registry. */
 async function describeDigest(row: ImageRow, digest: string, registry: RegistryClient) {
@@ -38,17 +44,57 @@ async function describeDigest(row: ImageRow, digest: string, registry: RegistryC
     return { version: imageVersion(row.repository, row.tag, meta), createdAt: meta.createdAt };
   } catch (error) {
     // The update is still known from the digest, only its version is missing.
-    log.warn("could not read image version", { image: row.key, error: error instanceof Error ? error.message : error });
+    log.warn("could not read image version", { image: row.key, error: reason(error) });
     return { version: null, createdAt: null };
+  }
+}
+
+/** Names the version behind "latest" by finding a version tag with the same digest. */
+async function versionFromTags(row: ImageRow, digest: string, registry: RegistryClient) {
+  try {
+    for (const tag of versionTagsFor(row.tag, await registry.tags(row), VERSION_TAG_LOOKUPS)) {
+      if ((await registry.digest(row, tag)) === digest) return tag;
+    }
+  } catch (error) {
+    log.warn("could not compare version tags", { image: row.key, error: reason(error) });
+  }
+  return null;
+}
+
+/** Build date of a version tag. Without one its age counts from now. */
+async function tagSince(row: ImageRow, tag: string, registry: RegistryClient) {
+  try {
+    return past((await registry.meta(row, await registry.digest(row, tag))).createdAt);
+  } catch (error) {
+    log.warn("could not read image date", { image: row.key, tag, error: reason(error) });
+    return new Date();
   }
 }
 
 export async function lookUp(row: ImageRow, policy: TagPolicy, registry: RegistryClient = client): Promise<Remote> {
   const digest = await registry.digest(row, row.tag);
-  const { version, createdAt } = await describeDigest(row, digest, registry);
+  const moved = digest !== row.digest;
+  const { createdAt, ...described } = await describeDigest(row, digest, registry);
+  let { version } = described;
+  if (!version) version = moved ? await versionFromTags(row, digest, registry) : row.version;
+  // A tag can move to an image built long ago, so what counts is when it was seen to move.
+  const digestSince = moved ? past(row.digest ? null : createdAt) : row.digestSince;
+
   const followsTags = policy !== "digest" && parseTag(row.tag) !== null;
-  const newest = followsTags ? newestTag(row.tag, await registry.tags(row), policy) : null;
-  return { digest, version, createdAt, newestTag: newest };
+  const newest = followsTags ? newestTag(row.tag, await registry.tags(row), policy, row.prereleases) : null;
+  const known = newest === row.newestTag && row.newestSince;
+  const newestSince = newest ? known || (await tagSince(row, newest, registry)) : null;
+  return { digest, version, createdAt, digestSince, newestTag: newest, newestSince };
+}
+
+/** Services whose image states no version show the one found for its digest. */
+function nameInstalled(row: ImageRow, { digest, version }: Remote) {
+  if (!digest || !version) return;
+  const unnamed = and(eq(containers.imageKey, row.key), isNull(containers.version));
+  for (const container of db.select().from(containers).where(unnamed).all()) {
+    if (!container.digests.includes(digest)) continue;
+    db.update(containers).set({ version }).where(eq(containers.id, container.id)).run();
+  }
 }
 
 async function checkImage(row: ImageRow) {
@@ -59,8 +105,9 @@ async function checkImage(row: ImageRow) {
       .set({ ...remote, checkedAt: new Date(), error: null, failures: 0 })
       .where(eq(images.key, row.key))
       .run();
+    nameInstalled(row, remote);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = reason(error);
     const failures = row.failures + 1;
     log.warn("image check failed", { image: row.key, error: message, failures });
     db.update(images)
@@ -141,6 +188,8 @@ export function dueImages(rows: Pick<ImageRow, "key" | "checkedAt">[], intervalM
 
 function tick() {
   if (checkProgress().running) return;
+  // Updates that waited long enough since the last check.
+  notifyUpdates(usedImageKeys());
   const rows = imageRows(usedImageKeys()).filter((row) => !row.ignored);
   const due = dueImages(rows, getSettings().imageCheckMinutes * 60_000);
   if (due.length) void checkImages(due);
@@ -160,6 +209,7 @@ export function pruneImages() {
     .from(images)
     .all()
     .filter((row) => !used.has(row.key) && !row.ignored && !row.policy && !row.skippedTarget)
+    .filter((row) => !row.prereleases && row.minAgeDays === null)
     .map((row) => row.key);
   if (unused.length) db.delete(images).where(inArray(images.key, unused)).run();
 }
