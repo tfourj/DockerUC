@@ -137,3 +137,15 @@ func TestSwarmServices(t *testing.T) {
 		t.Fatalf("got %q %q", project, service)
 	}
 }
+
+func TestTrialContainerIsNotReported(t *testing.T) {
+	got := withoutTrials([]container{
+		{ID: "new", Names: []string{"/web"}, State: "running"},
+		{ID: "old", Names: []string{"/web" + oldSuffix}, State: "exited"},
+		{ID: "db", Names: []string{"/db"}, State: "exited"},
+	})
+	want := []container{{ID: "old", Names: []string{"web"}, State: "running"}, {ID: "db", Names: []string{"/db"}, State: "exited"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v", got)
+	}
+}

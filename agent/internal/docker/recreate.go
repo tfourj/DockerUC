@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"time"
 )
 
 // object is a JSON object passed through as Docker returned it, so settings this agent does not know are kept.
@@ -15,11 +16,14 @@ type details struct {
 	ID    string `json:"Id"`
 	Name  string
 	Image string
+	Path  string
+	Args  []string
 	State struct {
 		Status     string
 		Running    bool
 		Restarting bool
 		ExitCode   int
+		StartedAt  time.Time
 		Health     *struct{ Status string }
 	}
 	RestartCount    int

@@ -37,6 +37,10 @@ func newLive(t *testing.T) live {
 	if os.Getenv("DOCKERUC_TEST_DOCKER") != "1" {
 		t.Skip("set DOCKERUC_TEST_DOCKER=1 to replace real containers")
 	}
+	// Recover would finish an update that a real agent is in the middle of.
+	if names := run(t, "ps", "-a", "--filter", "name="+oldSuffix, "--format", "{{.Names}}"); names != "" {
+		t.Fatalf("another update is running: %s", names)
+	}
 	steadyTime, healthTime = 3*time.Second, 30*time.Second
 	client, err := NewClient(run(t, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"))
 	if err != nil {
@@ -109,7 +113,7 @@ services:
     restart: unless-stopped
     stop_grace_period: 1s
     environment: { OWN: "yes" }
-    ports: ["127.0.0.1:5598:80"]
+    ports: ["127.0.0.1:5596:80"]
     mem_limit: 64m
     cap_drop: [NET_RAW]
     volumes: ["data:/data", "./:/config:ro"]
@@ -160,7 +164,7 @@ func TestLiveUpdate(t *testing.T) {
 		t.Errorf("settings changed\nbefore %s\nafter  %s", before, after)
 	}
 	run(t, "exec", name, "sh", "-c", "getent hosts web && getent hosts app")
-	if left := run(t, "ps", "-aq", "--filter", "name="+oldSuffix); left != "" {
+	if left := run(t, "ps", "-aq", "--filter", "name=duc-live.*"+oldSuffix); left != "" {
 		t.Errorf("left behind %s", left)
 	}
 	// Compose must see nothing to do, or it would replace the container again.

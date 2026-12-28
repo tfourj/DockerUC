@@ -170,6 +170,28 @@ func (c *Client) Inventory(ctx context.Context) Inventory {
 	return inv
 }
 
+// withoutTrials leaves out new containers that are not known to work yet. Until then the old one, which is put back
+// if they do not, stands for the service.
+func withoutTrials(all []container) []container {
+	replaced := map[string]bool{}
+	for _, ctr := range all {
+		if original, old := strings.CutSuffix(name(ctr), oldSuffix); old {
+			replaced[original] = true
+		}
+	}
+	kept := []container{}
+	for _, ctr := range all {
+		original, old := strings.CutSuffix(name(ctr), oldSuffix)
+		if old {
+			ctr.Names, ctr.State = []string{original}, "running"
+		} else if replaced[original] {
+			continue
+		}
+		kept = append(kept, ctr)
+	}
+	return kept
+}
+
 func (c *Client) collect(ctx context.Context) (Inventory, error) {
 	c.swapping.RLock()
 	defer c.swapping.RUnlock()
@@ -181,11 +203,12 @@ func (c *Client) collect(ctx context.Context) (Inventory, error) {
 	if err := c.get(ctx, "/containers/json?all=1", &containers); err != nil {
 		return Inventory{}, err
 	}
+	containers = withoutTrials(containers)
 	names := map[string]string{}
 	images := map[string]image{}
 	services := map[[2]string]*Item{}
 	for _, ctr := range containers {
-		if strings.EqualFold(ctr.Labels["com.docker.compose.oneoff"], "true") || strings.HasSuffix(name(ctr), oldSuffix) {
+		if strings.EqualFold(ctr.Labels["com.docker.compose.oneoff"], "true") {
 			continue
 		}
 		imageName, err := c.imageName(ctx, ctr)

@@ -35,8 +35,8 @@ type Client struct {
 	names map[string]string
 	// swapping is held while a container's name moves to its replacement.
 	swapping sync.RWMutex
-	// selfID is the container this agent runs in, empty outside of one.
-	selfID func() string
+	// selfID is the container this agent runs in, once it was looked up.
+	selfID *string
 }
 
 // NewClient connects to DOCKER_HOST: a unix socket, or tcp:// for example of a socket proxy.
@@ -62,12 +62,11 @@ func NewClient(host string) (*Client, error) {
 	}
 	client := &http.Client{Transport: transport, Timeout: 30 * time.Second}
 	return &Client{
-		http:   client,
-		slow:   &http.Client{Transport: transport},
-		base:   base,
-		host:   host,
-		names:  map[string]string{},
-		selfID: sync.OnceValue(readSelfID),
+		http:  client,
+		slow:  &http.Client{Transport: transport},
+		base:  base,
+		host:  host,
+		names: map[string]string{},
 	}, nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -279,7 +280,11 @@ func (c *Client) create(ctx context.Context, d details, old, next imageDetails, 
 
 // replace swaps one container. The new one is created before the old one stops, to keep the interruption short.
 func (c *Client) replace(ctx context.Context, d details, old, next imageDetails, platform string) error {
-	self := d.ID == c.selfID()
+	selfID, err := c.self(ctx)
+	if err != nil {
+		return err
+	}
+	self := d.ID == selfID
 	// Reports wait while the name moves, so none lacks the service.
 	c.swapping.Lock()
 	if err := c.rename(ctx, d.ID, d.name()+oldSuffix); err != nil {
@@ -377,24 +382,38 @@ func (c *Client) awaitTakeover(ctx context.Context, d details, newID string) err
 	return c.rollBack(ctx, d, newID, errors.New("the new agent did not connect"))
 }
 
-var containerID = regexp.MustCompile(`/containers/([a-f0-9]{64})/`)
+// startedAt is when this process started, close to when its container did.
+var startedAt = time.Now()
 
-// readSelfID finds the id of the container this process runs in, empty outside of one.
-func readSelfID() string {
-	data, err := os.ReadFile("/proc/self/mountinfo")
-	if err != nil {
-		return ""
+// self returns the id of the container this agent runs in, empty when it runs outside of Docker. Files like
+// /etc/hostname are no help, since containers that share a network share them too. So it looks for containers with
+// this process's command. While an agent replaces itself there are two, told apart by when they started.
+func (c *Client) self(ctx context.Context) (string, error) {
+	if c.selfID != nil {
+		return *c.selfID, nil
 	}
-	// Docker mounts these files from the container's own directory.
-	for _, line := range strings.Split(string(data), "\n") {
-		if !strings.Contains(line, " /etc/hostname ") && !strings.Contains(line, " /etc/resolv.conf ") {
+	var all []container
+	if err := c.get(ctx, "/containers/json", &all); err != nil {
+		return "", err
+	}
+	id, closest := "", time.Duration(math.MaxInt64)
+	for _, ctr := range all {
+		d, err := c.inspect(ctx, ctr.ID)
+		if errors.Is(err, errNotFound) {
 			continue
 		}
-		if match := containerID.FindStringSubmatch(line); match != nil {
-			return match[1]
+		if err != nil {
+			return "", err
+		}
+		if !slices.Equal(append([]string{d.Path}, d.Args...), os.Args) {
+			continue
+		}
+		if distance := d.State.StartedAt.Sub(startedAt).Abs(); distance < closest {
+			id, closest = d.ID, distance
 		}
 	}
-	return ""
+	c.selfID = &id
+	return id, nil
 }
 
 // Recover finishes updates that were interrupted, for example by a restart of the machine. It also removes the agent
@@ -402,6 +421,10 @@ func readSelfID() string {
 func (c *Client) Recover(ctx context.Context) error {
 	var all []container
 	if err := c.get(ctx, "/containers/json?all=1", &all); err != nil {
+		return err
+	}
+	selfID, err := c.self(ctx)
+	if err != nil {
 		return err
 	}
 	byName := map[string]container{}
@@ -419,7 +442,7 @@ func (c *Client) Recover(ctx context.Context) error {
 		}
 		d.Name = original
 		current, replaced := byName[original]
-		if old.ID == c.selfID() {
+		if old.ID == selfID {
 			// This agent was replaced and restarted before the new one took over.
 			go func() { log.Print(c.awaitTakeover(context.WithoutCancel(ctx), d, current.ID)) }()
 			continue

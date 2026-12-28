@@ -2,8 +2,10 @@ package docker
 
 import (
 	"encoding/json"
+	"os"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func decode[T any](t *testing.T, text string) (value T) {
@@ -70,5 +72,21 @@ func TestSocketProxyIsRecognized(t *testing.T) {
 		if got := (&Client{host: host}).reachedThrough(d); got != want {
 			t.Errorf("%s: got %v", host, got)
 		}
+	}
+}
+
+func TestFindsItsOwnContainer(t *testing.T) {
+	inspect := func(id string, args []string, started time.Time) string {
+		text, _ := json.Marshal(object{"Id": id, "Path": args[0], "Args": args[1:], "State": object{"StartedAt": started}})
+		return string(text)
+	}
+	client := serveSocket(t, map[string]string{
+		"/containers/json":          `[{"Id":"other"},{"Id":"replaced"},{"Id":"own"},{"Id":"removed"}]`,
+		"/containers/other/json":    inspect("other", []string{"sh"}, startedAt),
+		"/containers/replaced/json": inspect("replaced", os.Args, startedAt.Add(-time.Hour)),
+		"/containers/own/json":      inspect("own", os.Args, startedAt.Add(-300*time.Millisecond)),
+	})
+	if id, err := client.self(t.Context()); id != "own" || err != nil {
+		t.Errorf("got %q, %v", id, err)
 	}
 }
