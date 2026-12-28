@@ -24,6 +24,8 @@ type PersistedState struct {
 	EnrolledAt int64  `json:"enrolled_at"`
 	// AllowUpdates lets this agent replace containers with newer builds.
 	AllowUpdates bool `json:"allow_updates,omitempty"`
+	// AllowBackups lets this agent copy and restore the data of containers.
+	AllowBackups bool `json:"allow_backups,omitempty"`
 }
 
 func (s *PersistedState) privateKey() (ed25519.PrivateKey, error) {

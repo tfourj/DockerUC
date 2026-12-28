@@ -17,6 +17,7 @@ SERVER=""
 TOKEN=""
 LOCAL_BINARY=""
 ALLOW_UPDATES=""
+ALLOW_BACKUPS=""
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -24,10 +25,11 @@ fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
 usage() {
   cat <<USAGE
 Usage: install.sh [--server URL] [--token TOKEN] [--allow-updates]
-                  [--release-base URL] [--binary PATH]
+                  [--allow-backups] [--release-base URL] [--binary PATH]
 
 Installs or upgrades the DockerUC agent and pairs it with your DockerUC server.
 With --allow-updates DockerUC may replace containers on this machine with newer builds.
+With --allow-backups it may copy the data of containers to your storage and restore it.
 Without --token on an already paired machine, only the binary is upgraded.
 USAGE
 }
@@ -39,6 +41,7 @@ while [ $# -gt 0 ]; do
     --release-base) RELEASE_BASE="${2:-}"; shift 2 ;;
     --binary) LOCAL_BINARY="${2:-}"; shift 2 ;;
     --allow-updates) ALLOW_UPDATES="1"; shift ;;
+    --allow-backups) ALLOW_BACKUPS="1"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) fail "unknown option: $1 (see --help)" ;;
   esac
@@ -146,9 +149,11 @@ if [ -n "$TOKEN" ]; then
   set -- enroll --server "$SERVER" --token "$TOKEN"
   [ -z "$RELEASE_BASE" ] || set -- "$@" --release-base "$RELEASE_BASE"
   [ -z "$ALLOW_UPDATES" ] || set -- "$@" --allow-updates
+  [ -z "$ALLOW_BACKUPS" ] || set -- "$@" --allow-backups
   "$BIN_PATH" "$@"
-elif [ -n "$ALLOW_UPDATES" ]; then
-  "$BIN_PATH" allow-updates on >/dev/null
+else
+  [ -z "$ALLOW_UPDATES" ] || "$BIN_PATH" allow-updates on >/dev/null
+  [ -z "$ALLOW_BACKUPS" ] || "$BIN_PATH" allow-backups on >/dev/null
 fi
 
 # The agent carries its own service file, so updates can refresh it later.

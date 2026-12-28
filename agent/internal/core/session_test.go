@@ -236,12 +236,12 @@ func TestSlowCommandSurvivesReconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := NewAgent(Options{Component: testComponent, State: st, Slow: map[string]Handler{
-		"slow": func(ctx context.Context, payload json.RawMessage) (Reply, error) {
+	a, err := NewAgent(Options{Component: testComponent, State: st, Slow: map[string]SlowHandler{
+		"slow": {Run: func(ctx context.Context, payload json.RawMessage) (Reply, error) {
 			started <- struct{}{}
 			time.Sleep(200 * time.Millisecond)
 			return Reply{Result: map[string]any{"payload": string(payload)}}, ctx.Err()
-		},
+		}},
 	}})
 	if err != nil {
 		t.Fatal(err)

@@ -8,21 +8,24 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 )
 
-// Main runs the command line: version, enroll, serve, status, allow-updates, reset and install-unit. The build
-// function returns the agent options, Main fills in Component, Store and State.
+// Main runs the command line: version, enroll, serve, status, allow-updates, allow-backups, reset and
+// install-unit. The build function returns the agent options, Main fills in Component, Store and State.
 func Main(c Component, description string, build func(Component) Options) {
 	log.SetFlags(0)
 	usage := fmt.Sprintf(`%[1]s: %[2]s
 
 Usage:
-  %[1]s enroll --server URL --token TOKEN [--allow-updates] [--release-base URL]
+  %[1]s enroll --server URL --token TOKEN [--allow-updates] [--allow-backups]
+         [--release-base URL]
   %[1]s serve
   %[1]s status
   %[1]s allow-updates on|off
+  %[1]s allow-backups on|off
   %[1]s reset --confirm
   %[1]s install-unit
   %[1]s version
@@ -46,7 +49,9 @@ Usage:
 	case "status":
 		err = runStatus(c, store)
 	case "allow-updates":
-		err = runAllowUpdates(c, store, os.Args[2:])
+		err = runAllow(c, store, os.Args[2:], "updates", func(st *PersistedState, on bool) { st.AllowUpdates = on })
+	case "allow-backups":
+		err = runAllow(c, store, os.Args[2:], "backups", func(st *PersistedState, on bool) { st.AllowBackups = on })
 	case "reset":
 		err = runReset(store, os.Args[2:])
 	case "install-unit":
@@ -68,6 +73,7 @@ func runEnroll(ctx context.Context, c Component, store *StateStore, args []strin
 	releaseBase := fs.String("release-base", DefaultReleaseBase,
 		"GitHub releases page, or an HTTPS directory with one release")
 	allowUpdates := fs.Bool("allow-updates", false, "let DockerUC update containers on this machine")
+	allowBackups := fs.Bool("allow-backups", false, "let DockerUC back up and restore the data of containers")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -78,8 +84,8 @@ func runEnroll(ctx context.Context, c Component, store *StateStore, args []strin
 	if err != nil {
 		return err
 	}
-	if *allowUpdates {
-		st.AllowUpdates = true
+	if *allowUpdates || *allowBackups {
+		st.AllowUpdates, st.AllowBackups = *allowUpdates, *allowBackups
 		if err := store.Save(st); err != nil {
 			return err
 		}
@@ -110,6 +116,8 @@ func runServe(ctx context.Context, c Component, store *StateStore, build func(Co
 	}
 	// In a container this comes from its environment.
 	c.CanUpdate = c.CanUpdate || (c.Mode == ModeBinary && st.AllowUpdates)
+	c.CanBackup = c.CanBackup || (c.Mode == ModeBinary && st.AllowBackups)
+	c.ServerURL = st.ServerURL
 	opts := build(c)
 	opts.Component, opts.Store, opts.State = c, store, st
 	a, err := NewAgent(opts)
@@ -134,9 +142,10 @@ func runStatus(c Component, store *StateStore) error {
 	return nil
 }
 
-func runAllowUpdates(c Component, store *StateStore, args []string) error {
+// runAllow turns a permission on or off. what is "updates" or "backups".
+func runAllow(c Component, store *StateStore, args []string, what string, set func(*PersistedState, bool)) error {
 	if c.Mode == ModeDocker {
-		return errors.New("set DOCKERUC_ALLOW_UPDATES in the compose file instead")
+		return fmt.Errorf("set DOCKERUC_ALLOW_%s in the compose file instead", strings.ToUpper(what))
 	}
 	if len(args) != 1 || (args[0] != "on" && args[0] != "off") {
 		return errors.New("say on or off")
@@ -145,11 +154,11 @@ func runAllowUpdates(c Component, store *StateStore, args []string) error {
 	if err != nil {
 		return err
 	}
-	st.AllowUpdates = args[0] == "on"
+	set(st, args[0] == "on")
 	if err := store.Save(st); err != nil {
 		return err
 	}
-	fmt.Printf("Container updates are %s. Apply it with: systemctl restart %s\n", args[0], c.Name)
+	fmt.Printf("Container %s are %s. Apply it with: systemctl restart %s\n", what, args[0], c.Name)
 	return nil
 }
 

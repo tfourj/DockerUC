@@ -23,6 +23,10 @@ type Component struct {
 	Mode    Mode
 	// CanUpdate allows replacing containers. It is only ever set on the machine itself, never by the server.
 	CanUpdate bool
+	// CanBackup allows copying and replacing the data of containers. It is set the same way.
+	CanBackup bool
+	// ServerURL is the server this agent is paired with, known once it serves.
+	ServerURL string
 	// Hostname names the machine when it differs from the process, as in a container. May be nil or return "".
 	Hostname func() string
 	// TagPrefix selects this component's GitHub releases, for example agent-v.

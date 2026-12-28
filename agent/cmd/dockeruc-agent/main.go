@@ -49,6 +49,7 @@ func component(client *docker.Client) core.Component {
 	if os.Getenv("DOCKERUC_AGENT_MODE") == string(core.ModeDocker) {
 		c.Mode = core.ModeDocker
 		c.CanUpdate = os.Getenv("DOCKERUC_ALLOW_UPDATES") == "true"
+		c.CanBackup = os.Getenv("DOCKERUC_ALLOW_BACKUPS") == "true"
 		// A container's own hostname is its id.
 		c.Hostname = sync.OnceValue(func() string {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -60,20 +61,42 @@ func component(client *docker.Client) core.Component {
 }
 
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == docker.HelperClean || os.Args[1] == docker.HelperSwap) {
+		if err := docker.RunHelper(os.Args[1]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	client, err := docker.NewClient(os.Getenv("DOCKER_HOST"))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
 	core.Main(component(client), "reports Docker images to DockerUC", func(c core.Component) core.Options {
-		r := &reporter{read: client.Inventory, now: time.Now}
-		return core.Options{
-			Handlers:  map[string]core.Handler{"refresh": r.refresh},
-			Slow:      map[string]core.Handler{"update-container": updateContainer(client, r, c.CanUpdate)},
-			Connected: recoverUpdates(client, c.CanUpdate),
-			Loop:      r.loop,
-		}
+		return options(client, c)
 	})
+}
+
+func options(client *docker.Client, c core.Component) core.Options {
+	client.StateDir, client.ServerURL = c.StateDir, c.ServerURL
+	r := &reporter{read: client.Inventory, now: time.Now}
+	caller := core.NewCaller()
+	b := &backups{client: client, caller: caller, reporter: r, allowed: c.CanBackup}
+	return core.Options{
+		Handlers: map[string]core.Handler{
+			"refresh":           r.refresh,
+			"control-container": controlContainer(client, r, c.CanUpdate),
+		},
+		Slow: map[string]core.SlowHandler{
+			"update-container": {Run: updateContainer(client, r, c.CanUpdate)},
+			"backup-project":   {Run: b.backup, Limit: backupTime},
+			"restore-project":  {Run: b.restore, Limit: backupTime},
+		},
+		Caller:    caller,
+		Connected: recoverChanges(client, c.CanUpdate || c.CanBackup),
+		Loop:      r.loop,
+	}
 }
 
 var errNotAllowed = errors.New("container updates are not allowed on this machine")
@@ -99,13 +122,35 @@ func updateContainer(client *docker.Client, r *reporter, allowed bool) core.Hand
 	}
 }
 
-func recoverUpdates(client *docker.Client, allowed bool) func(context.Context) {
+// controlContainer starts, stops or restarts the containers of a service.
+func controlContainer(client *docker.Client, r *reporter, allowed bool) core.Handler {
+	return func(ctx context.Context, payload json.RawMessage) (core.Reply, error) {
+		if !allowed {
+			return core.Reply{}, errNotAllowed
+		}
+		var target struct {
+			docker.Scope
+			Action string `json:"action"`
+		}
+		if err := json.Unmarshal(payload, &target); err != nil {
+			return core.Reply{}, errors.New("the command is incomplete")
+		}
+		log.Printf("%s of %s requested", target.Action, target.Service)
+		err := client.Control(ctx, target.Scope, target.Action)
+		if _, reportErr := r.report(ctx, true); reportErr != nil {
+			log.Printf("could not report after the %s: %v", target.Action, reportErr)
+		}
+		return core.Reply{}, err
+	}
+}
+
+func recoverChanges(client *docker.Client, allowed bool) func(context.Context) {
 	return func(ctx context.Context) {
 		if !allowed {
 			return
 		}
 		if err := client.Recover(ctx); err != nil {
-			log.Printf("could not finish an earlier update: %v", err)
+			log.Printf("could not finish an earlier change: %v", err)
 		}
 	}
 }

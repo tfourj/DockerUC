@@ -47,7 +47,7 @@ type serverMessage struct {
 	AgentID    string `json:"agentId"`
 	ServerName string `json:"serverName"`
 	Error      string `json:"error"`
-	// Payload holds the details of a command, for example which service to update.
+	// Payload holds the details of a command, for example which service to update, or the answer to a call.
 	Payload json.RawMessage `json:"payload"`
 }
 
@@ -61,6 +61,10 @@ type AgentInfo struct {
 	Mode     Mode   `json:"mode"`
 	// CanUpdate tells the server that the owner of this machine allowed container updates.
 	CanUpdate bool `json:"canUpdate"`
+	// CanControl means this agent can start and stop containers, which comes with CanUpdate.
+	CanControl bool `json:"canControl"`
+	// CanBackup tells the server that the owner allowed to copy and replace the data of containers.
+	CanBackup bool `json:"canBackup"`
 }
 
 // CurrentInfo describes this agent and its machine.
@@ -73,13 +77,15 @@ func CurrentInfo(c Component) AgentInfo {
 		hostname, _ = os.Hostname()
 	}
 	return AgentInfo{
-		Version:   c.Version,
-		Protocol:  ProtocolVersion,
-		OS:        runtime.GOOS,
-		Arch:      runtime.GOARCH,
-		Hostname:  hostname,
-		Mode:      c.Mode,
-		CanUpdate: c.CanUpdate,
+		Version:    c.Version,
+		Protocol:   ProtocolVersion,
+		OS:         runtime.GOOS,
+		Arch:       runtime.GOARCH,
+		Hostname:   hostname,
+		Mode:       c.Mode,
+		CanUpdate:  c.CanUpdate,
+		CanControl: c.CanUpdate,
+		CanBackup:  c.CanBackup,
 	}
 }
 

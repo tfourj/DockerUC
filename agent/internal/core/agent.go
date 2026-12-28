@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -30,6 +31,12 @@ type Reply struct {
 // Handler runs one command type. Handlers are fixed operations: the server never supplies a command, path or URL.
 type Handler func(ctx context.Context, payload json.RawMessage) (Reply, error)
 
+// SlowHandler is a handler with its own time limit, slowTime when it is zero.
+type SlowHandler struct {
+	Run   Handler
+	Limit time.Duration
+}
+
 // Options configure an Agent.
 type Options struct {
 	Component Component
@@ -38,7 +45,9 @@ type Options struct {
 	// Handlers for the component's own commands. ping, update and unpair are built in.
 	Handlers map[string]Handler
 	// Slow handlers can take minutes. They run one at a time and finish even when the connection is lost.
-	Slow map[string]Handler
+	Slow map[string]SlowHandler
+	// Caller lets slow handlers ask the server something.
+	Caller *Caller
 	// Connected runs once, before any slow command, when the server accepted this agent for the first time.
 	Connected func(ctx context.Context)
 	// Update installs a newer release. Defaults to the GitHub release lookup.
@@ -73,6 +82,9 @@ func NewAgent(opts Options) (*Agent, error) {
 	}
 	if opts.Exit == nil {
 		opts.Exit = os.Exit
+	}
+	if opts.Caller == nil {
+		opts.Caller = NewCaller()
 	}
 	return &Agent{opts: opts, key: key, server: server, done: map[string]ackMsg{}}, nil
 }
@@ -130,6 +142,7 @@ func (a *Agent) session(ctx context.Context) error {
 
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	defer a.opts.Caller.attach(nil)
 	go a.statusLoop(ctx, conn)
 	for {
 		var msg serverMessage
@@ -139,10 +152,13 @@ func (a *Agent) session(ctx context.Context) error {
 		switch msg.Type {
 		case "welcome":
 			log.Printf("connected to %s as %q", a.opts.State.ServerURL, msg.ServerName)
+			a.opts.Caller.attach(func(v any) error { return conn.write(ctx, v) })
 			a.connected.Do(func() { a.onConnected(ctx) })
 			if a.opts.Loop != nil {
 				go a.opts.Loop(ctx, func(v any) error { return conn.write(ctx, v) })
 			}
+		case "reply":
+			a.opts.Caller.receive(msg)
 		case "command":
 			go a.handleCommand(ctx, conn, msg)
 		}
@@ -203,9 +219,9 @@ func (a *Agent) handleCommand(ctx context.Context, conn *secureConn, msg serverM
 		defer a.busy.Unlock()
 		known, ok := a.done[msg.ID]
 		if !ok {
-			slowCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), slowTime)
+			slowCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cmp.Or(slow.Limit, slowTime))
 			defer cancel()
-			reply, known = run(slowCtx, slow, msg)
+			reply, known = run(slowCtx, slow.Run, msg)
 			if len(a.done) >= 100 {
 				clear(a.done)
 			}
