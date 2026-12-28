@@ -5,7 +5,7 @@ import type { ImageItem } from "@/lib/types";
 
 export const STATUS_LABELS: Record<ImageStatus, string> = {
   update: "Update",
-  major: "New major",
+  suggestion: "Suggestion",
   waiting: "Waiting",
   prerelease: "Pre-release",
   current: "Up to date",
@@ -19,7 +19,7 @@ export const STATUS_LABELS: Record<ImageStatus, string> = {
 
 export const STATUS_TONES: Record<ImageStatus, Tone> = {
   update: "info",
-  major: "warning",
+  suggestion: "muted",
   waiting: "muted",
   prerelease: "muted",
   current: "success",

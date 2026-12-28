@@ -36,7 +36,7 @@ function OfferLabel({ offer, built }: { offer: ImageOffer; built?: string | null
   );
 }
 
-/** The update that matters most, then the others that are ready, for example a new major version. */
+/** The update that matters most, then the others that are ready, such as suggested versions. */
 function LatestVersion({ image }: { image: ImageItem }) {
   const offers = image.offers.filter((offer) => offer.target === image.target || offer.status === "update");
   if (!offers.length) return <span className="text-muted-foreground font-mono text-xs">{image.latest ?? "-"}</span>;
@@ -52,7 +52,9 @@ function statusDetail(image: ImageItem): string | null {
   if (image.checkError) return `Last check failed, trying again: ${image.checkError}`;
   if (image.readyAt) return `Reported ${formatDateTime(image.readyAt)} if nothing newer comes out`;
   if (image.status === "prerelease") return `${image.tag} points at a pre-release now`;
-  return image.checkedAt ? `Checked ${timeAgo(image.checkedAt)}` : null;
+  if (!image.checkedAt) return null;
+  const checked = timeAgo(image.checkedAt);
+  return image.status === "suggestion" ? `${image.tag} is up to date, checked ${checked}` : `Checked ${checked}`;
 }
 
 function StatusBadge({ image }: { image: ImageItem }) {

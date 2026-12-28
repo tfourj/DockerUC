@@ -334,12 +334,12 @@ export type Offer = {
 };
 
 /**
- * major: up to date, but a newer major version exists. pinned: only a digest is given. local: built on the server.
- * unknown: not checked yet. error: the registry could not be read several times in a row.
+ * suggestion: the tag in use is up to date, but a newer version tag exists. pinned: only a digest is given.
+ * local: built on the server. unknown: not checked yet. error: the registry could not be read several times in a row.
  */
 export type ImageStatus =
   | OfferStatus
-  | "major"
+  | "suggestion"
   | "current"
   | "ignored"
   | "pinned"
@@ -360,7 +360,10 @@ export type Evaluation = Omit<Offer, "status" | "level" | "target"> & {
 
 export const tagTarget = (tag: string) => `tag:${tag}`;
 
-/** Newer versions of the same major version come first, then a new build of the tag in use, then a new major. */
+/** Another version tag is only suggested. An update is a new build of the tag in use. */
+export const isSuggestion = ({ level }: Pick<Offer, "level">) => level !== "rebuild";
+
+/** A new build of the tag in use comes first, then newer versions of the same major version, then a new major. */
 function findOffers(installed: InstalledImage, remote: RemoteImage, now: number): Offer[] {
   const offers: Offer[] = [];
   const add = (offer: Omit<Offer, "status" | "readyAt">, since: Date | null) => {
@@ -374,7 +377,6 @@ function findOffers(installed: InstalledImage, remote: RemoteImage, now: number)
     if (latest) add({ level: updateLevel(tag, latest), current: tag, latest, target: tagTarget(latest) }, since);
   };
 
-  addTag(remote.newestTag, remote.newestSince);
   if (remote.digest && !installed.digests.includes(remote.digest)) {
     const current = installed.version ?? installed.tag;
     const build = { level: "rebuild", current, latest: remote.version, target: remote.digest } as const;
@@ -383,6 +385,7 @@ function findOffers(installed: InstalledImage, remote: RemoteImage, now: number)
     if (unwanted && !isPrerelease(installed.version)) offers.push({ ...build, status: "prerelease", readyAt: null });
     else add(build, remote.digestSince);
   }
+  addTag(remote.newestTag, remote.newestSince);
   addTag(remote.newestMajor, remote.majorSince);
   return offers;
 }
@@ -414,12 +417,12 @@ export function evaluateImage(
   const offers = findOffers(installed, remote, now);
   const best = (among: Offer[]) =>
     OFFER_ORDER.map((status) => among.find((offer) => offer.status === status)).find(Boolean);
-  const own = best(offers.filter((offer) => offer.level !== "major"));
+  const own = best(offers.filter((offer) => !isSuggestion(offer)));
   if (own && own.status !== "skipped") return result(own.status, { ...own, offers });
-  // A newer major version must not hide that builds of the own one cannot be checked.
+  // A newer version must not hide that builds of the own one cannot be checked.
   if (remote.failing) return result("error", { offers });
-  const major = offers.find((offer) => offer.level === "major");
-  if (major?.status === "update") return result("major", { ...major, status: "major", current, offers });
+  const newer = offers.find((offer) => isSuggestion(offer) && offer.status === "update");
+  if (newer) return result("suggestion", { ...newer, status: "suggestion", current, offers });
   const other = best(offers);
   if (other) return result(other.status, { ...other, offers });
   if (!remote.digest) return result("unknown");

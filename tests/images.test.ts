@@ -136,7 +136,7 @@ describe("update decision", () => {
   test("current, newer tag and rebuilt tag", () => {
     expect(evaluateImage(installed, remote).status).toBe("current");
     const tag = evaluateImage(installed, { ...remote, newestTag: "1.29.0" });
-    expect(tag).toMatchObject({ status: "update", level: "minor", latest: "1.29.0", target: "tag:1.29.0" });
+    expect(tag).toMatchObject({ status: "suggestion", level: "minor", latest: "1.29.0", target: "tag:1.29.0" });
     const rebuild = evaluateImage(installed, { ...remote, digest: NEWER });
     expect(rebuild).toMatchObject({ status: "update", level: "rebuild", target: NEWER });
     expect(describeUpdate(tag)).toBe("1.27.3 → 1.29.0");
@@ -146,7 +146,7 @@ describe("update decision", () => {
   test("a skipped update stays quiet until the next one", () => {
     const skipped = { ...remote, newestTag: "1.29.0", skipped: ["tag:1.29.0"] };
     expect(evaluateImage(installed, skipped).status).toBe("skipped");
-    expect(evaluateImage(installed, { ...skipped, newestTag: "1.29.1" }).status).toBe("update");
+    expect(evaluateImage(installed, { ...skipped, newestTag: "1.29.1" }).status).toBe("suggestion");
   });
 
   test("an update waits until it is old enough", () => {
@@ -155,8 +155,8 @@ describe("update decision", () => {
     const tag = { ...remote, newestTag: "1.29.0", newestSince: hoursAgo(20) };
     const waiting = evaluateImage(installed, tag, now);
     expect(waiting).toMatchObject({ status: "waiting", latest: "1.29.0", readyAt: new Date(now + 4 * 3600_000) });
-    expect(evaluateImage(installed, { ...tag, newestSince: hoursAgo(25) }, now).status).toBe("update");
-    expect(evaluateImage(installed, { ...tag, minAgeDays: 0 }, now).status).toBe("update");
+    expect(evaluateImage(installed, { ...tag, newestSince: hoursAgo(25) }, now).status).toBe("suggestion");
+    expect(evaluateImage(installed, { ...tag, minAgeDays: 0 }, now).status).toBe("suggestion");
     const rebuild = { ...remote, digest: NEWER, digestSince: hoursAgo(1) };
     expect(evaluateImage(installed, rebuild, now).status).toBe("waiting");
   });
@@ -171,11 +171,11 @@ describe("update decision", () => {
     expect(evaluateImage(latest, { ...rc, version: "1.29.0" }).status).toBe("update");
   });
 
-  test("a new major version does not hide updates of the one in use", () => {
+  test("newer versions are only suggested and do not hide updates of the tag in use", () => {
     const forgejo = { image: "forgejo:15", tag: "15", digests: [DIGEST], version: "15.0.3" };
     const major = { ...remote, newestMajor: "17" };
     const upToDate = evaluateImage(forgejo, major);
-    expect(upToDate).toMatchObject({ status: "major", level: "major", current: "15.0.3", latest: "17" });
+    expect(upToDate).toMatchObject({ status: "suggestion", level: "major", current: "15.0.3", latest: "17" });
     expect(newerBuild(forgejo, upToDate.offers)).toBeNull();
 
     const rebuilt = evaluateImage(forgejo, { ...major, digest: NEWER, version: "15.0.4" });
@@ -184,14 +184,16 @@ describe("update decision", () => {
     expect(newerBuild(forgejo, rebuilt.offers)).toEqual({ digest: NEWER, latest: "15.0.4", ready: true });
 
     expect(evaluateImage(forgejo, { ...major, skipped: ["tag:17"] }).status).toBe("skipped");
-    expect(evaluateImage(forgejo, { ...major, skipped: [NEWER], digest: NEWER }).status).toBe("major");
+    expect(evaluateImage(forgejo, { ...major, skipped: [NEWER], digest: NEWER }).status).toBe("suggestion");
     expect(evaluateImage(forgejo, { ...major, failing: true }).status).toBe("error");
     const young = { ...major, majorSince: new Date(), minAgeDays: 1 };
     expect(evaluateImage(forgejo, young).status).toBe("waiting");
     expect(evaluateImage(forgejo, { ...young, digest: NEWER }).status).toBe("update");
     const all = evaluateImage(installed, { ...major, newestTag: "1.29.0", digest: NEWER });
-    expect(all.offers.map((offer) => offer.level)).toEqual(["minor", "rebuild", "major"]);
-    expect(all).toMatchObject({ status: "update", latest: "1.29.0" });
+    expect(all.offers.map((offer) => offer.level)).toEqual(["rebuild", "minor", "major"]);
+    expect(all).toMatchObject({ status: "update", level: "rebuild" });
+    const minor = evaluateImage(installed, { ...major, newestTag: "1.29.0" });
+    expect(minor).toMatchObject({ status: "suggestion", level: "minor", latest: "1.29.0" });
   });
 
   test("images without anything to compare", () => {

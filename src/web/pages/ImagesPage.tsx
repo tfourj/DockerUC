@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 const ALL = "all";
 const STATUSES: ImageStatus[] = [
   "update",
-  "major",
+  "suggestion",
   "waiting",
   "prerelease",
   "current",
@@ -50,12 +50,12 @@ const countOf = (images: ImageItem[], status: ImageStatus) => images.filter((i) 
 function ServerBox({ server }: { server: ServerImages }) {
   const { images } = server;
   const updates = countOf(images, "update");
-  const majors = countOf(images, "major");
+  const suggestions = countOf(images, "suggestion");
   const failed = countOf(images, "error");
   const stats = [
     { label: "Services", value: images.length },
     { label: "Updates", value: updates, color: "text-info" },
-    { label: "New major", value: majors, color: "text-info" },
+    { label: "Suggestions", value: suggestions },
     { label: "Failed", value: failed, color: "text-destructive" },
   ];
   return (
@@ -73,7 +73,7 @@ function ServerBox({ server }: { server: ServerImages }) {
           )}
         </CardHeader>
         <CardContent>
-          <dl className="grid grid-cols-4 gap-2">
+          <dl className="flex justify-between gap-2">
             {stats.map(({ label, value, color }) => (
               <div key={label}>
                 <dt className="text-muted-foreground text-xs">{label}</dt>

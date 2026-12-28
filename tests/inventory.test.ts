@@ -279,7 +279,7 @@ describe("image checks", () => {
     report([item({ image: "nginx:1", digests: [NEW], imageId: NEW })]);
     notifyUpdates();
     expect(eventsOf("update_available")).toHaveLength(2);
-    expect(listImages(serverId)[0]!.status).toBe("major");
+    expect(listImages(serverId)[0]!.status).toBe("suggestion");
   });
 
   test("the wait starts when latest moves, and again when it moves once more", async () => {
@@ -329,7 +329,7 @@ describe("image checks", () => {
     const pinned = "docker.io/library/nginx:1.27.3";
     const remote = await lookUp(imageRows([pinned])[0]!, "major", registry(OLD));
     db.update(images).set({ ...remote, newestSince: null, checkedAt: new Date() }).where(eq(images.key, pinned)).run();
-    expect(listImages(serverId)[0]).toMatchObject({ status: "update", current: "1.27.3", latest: "1.28.0" });
+    expect(listImages(serverId)[0]).toMatchObject({ status: "suggestion", current: "1.27.3", latest: "1.28.0" });
   });
 
   test("images are checked together once one is due", () => {
