@@ -38,6 +38,7 @@ DockerUC/
 ├── agent/                           Go agent with its image and its install and uninstall scripts
 │   ├── internal/core/               Pairing, encrypted connection, commands, updates, service file
 │   ├── internal/docker/             Docker API client, image inventory, container updates
+│   ├── internal/backup/             Encrypted upload and download through signed links
 │   └── cmd/dockeruc-agent/          Agent command and its handlers
 ├── tests/                           bun test suites
 ├── docs/                            Configuration, build guide, versioning, database and logo
