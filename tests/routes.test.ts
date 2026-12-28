@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { db } from "../src/server/db/client";
-import { images, registries, servers } from "../src/server/db/schema";
+import { events, images, registries, servers } from "../src/server/db/schema";
 import { saveInventory } from "../src/server/images/inventory";
 import { apiRoutes } from "../src/server/routes/api";
+import { eventRoutes } from "../src/server/routes/events";
 import { imageRoutes } from "../src/server/routes/images";
 import { overviewRoutes } from "../src/server/routes/overview";
 import { registryRoutes } from "../src/server/routes/registries";
@@ -70,6 +71,20 @@ describe("api", () => {
     const overview = (await (await overviewRoutes.request("/")).json()) as { history: unknown[] };
     expect(overview).toMatchObject({ counts: { services: 1, projects: 1 }, updates: [] });
     expect(overview.history.length).toBe(30);
+  });
+
+  test("events of a server include those about several servers", async () => {
+    const event = { type: "update_available", severity: "info", message: "" };
+    db.delete(events).run();
+    db.insert(events)
+      .values([
+        { ...event, title: "both", data: { serverIds: ["a", "b"] } },
+        { ...event, title: "other", data: { serverIds: ["b"] } },
+        { ...event, title: "none", data: {} },
+      ])
+      .run();
+    const { items } = (await (await eventRoutes.request("/?serverId=a")).json()) as { items: { title: string }[] };
+    expect(items.map(({ title }) => title)).toEqual(["both"]);
   });
 
   test("excluded services disappear and stay away", async () => {

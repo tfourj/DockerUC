@@ -1,4 +1,4 @@
-import { and, count, desc, eq, inArray, like, or, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, inArray, like, or, sql, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "../db/client";
 import { channels, deliveries, deliveryAttempts, events, servers } from "../db/schema";
@@ -16,7 +16,11 @@ eventRoutes.get("/", (c) => {
   const q = c.req.query("q")?.trim();
   if (type) filters.push(inArray(events.type, type.split(",")));
   if (severity) filters.push(eq(events.severity, severity));
-  if (serverId) filters.push(eq(events.serverId, serverId));
+  if (serverId) {
+    // Events about several servers name them in their data.
+    const grouped = sql`exists (select 1 from json_each(${events.data}, '$.serverIds') where value = ${serverId})`;
+    filters.push(or(eq(events.serverId, serverId), grouped)!);
+  }
   if (q) filters.push(or(like(events.title, `%${q}%`), like(events.message, `%${q}%`))!);
   const where = filters.length ? and(...filters) : undefined;
 
