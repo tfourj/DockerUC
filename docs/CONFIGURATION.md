@@ -92,8 +92,8 @@ always use the ids.
 
 | Status       | Meaning                                                              |
 | ------------ | -------------------------------------------------------------------- |
-| Update       | A newer version tag exists, or the tag points at a newer build       |
-| New major    | Up to date, but a newer major version exists                         |
+| Update       | The tag in use points at a newer build                               |
+| Suggestion   | The tag in use is up to date, but a newer version tag exists         |
 | Waiting      | A newer version exists, but is not old enough yet                    |
 | Pre-release  | A tag like `latest` points at a release candidate or beta            |
 | Up to date   | The newest build of the newest allowed version                       |
@@ -108,8 +108,10 @@ Newer versions are searched among tags of the same form, so `16.4-alpine` is com
 tag. The image menu changes it for one image. Tags without a version, like `latest`, are followed by digest; their
 version is read from the image, or from a version tag with the same digest.
 
-A new major version is listed and notified on its own. `forgejo:15` is still checked for new builds of `15` when `17`
-is out, and each of the two can be skipped separately.
+Newer version tags are only suggestions: they do not count as updates and are never installed automatically.
+`postgres:18.4-alpine` stays up to date while `18.7-alpine` and `19.0-alpine` are listed next to it, and each can be
+skipped. Use a tag that moves, like `18-alpine`, to get minor versions as updates. Suggestions are sent as **Version
+suggestion**, which each channel can turn off.
 
 **Minimum age** in **Settings → General** (1 day by default) holds back an update until it is that old. A newer release
 starts the wait again. For moving tags like `latest`, the age counts from when DockerUC saw the tag move.
