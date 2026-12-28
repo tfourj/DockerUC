@@ -9,13 +9,14 @@ import { COMMIT, VERSION } from "./build-info";
 import { withClientIp } from "./client-ip";
 import { runMigrations } from "./db/client";
 import { env } from "./env";
+import { flushGroups } from "./event-groups";
 import { securityHeaders } from "./http/headers";
 import { requireSameOrigin } from "./http/origin";
 import { startImageChecks } from "./images/checker";
 import { saveInventory } from "./images/inventory";
 import { createLogger } from "./logger";
 import { startMaintenance } from "./maintenance";
-import { startDispatcher } from "./notify/dispatcher";
+import { startDispatcher, stopDispatcher } from "./notify/dispatcher";
 import { agentPublicRoutes } from "./routes/agent-public";
 import { apiRoutes } from "./routes/api";
 import { serveWeb } from "./static";
@@ -60,4 +61,9 @@ startMaintenance();
 startBackupChecks();
 
 // As the first process of a container, Bun would ignore this and be killed after Docker's 10 seconds.
-process.on("SIGTERM", () => process.exit(0));
+process.on("SIGTERM", () => {
+  stopDispatcher();
+  flushGroups();
+  // Events are handed to the dispatcher right after this, and sent on the next start.
+  setTimeout(() => process.exit(0), 50);
+});

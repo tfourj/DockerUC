@@ -21,7 +21,7 @@ export function backoffMs(attempt: number): number {
   return Math.min(30_000 * 2 ** Math.max(0, attempt - 1), 30 * 60_000);
 }
 
-/** Nodes an event is about: its own, or every server of a grouped agent update. */
+/** Nodes an event is about: its own, or every server of a grouped one. */
 function eventServerIds(event: Pick<EventRow, "serverId"> & { data?: EventRow["data"] }): string[] {
   if (event.serverId) return [event.serverId];
   const grouped = event.data?.serverIds;
@@ -62,6 +62,11 @@ export async function sendToChannel(channel: ChannelRow, message: NotificationMe
 
 let timer: ReturnType<typeof setTimeout> | null = null;
 let working = false;
+
+/** Leaves what is due for the next start, so that nothing is sent twice when DockerUC stops. */
+export function stopDispatcher() {
+  working = true;
+}
 
 async function processDue() {
   if (working) return;
