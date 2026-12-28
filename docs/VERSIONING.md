@@ -12,6 +12,8 @@ git tag -a v1.2.3 -m "DockerUC v1.2.3" && git push origin v1.2.3
 git tag -a agent-v1.2.3 -m "DockerUC agent v1.2.3" && git push origin agent-v1.2.3
 ```
 
+- Every push to `main` publishes the server and agent images as `dev`. A newer push cancels the older build.
+- `latest` moves only with a stable release.
 - Server releases are the repository's **latest** release. Agent releases never are.
 - Publish an agent release before installing the first agent; the binary and the image come from it.
 - Installs, agent updates and the server's update check use the newest `agent-vX.Y.Z` release, found through the
