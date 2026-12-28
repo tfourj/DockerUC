@@ -15,6 +15,13 @@
       "when": 1798486747474,
       "tag": "0001_single_user_trigger",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798487811609,
+      "tag": "0002_image_age",
+      "breakpoints": true
     }
   ]
 }

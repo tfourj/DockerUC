@@ -221,6 +221,10 @@ export const images = sqliteTable("images", {
   createdAt: ts(),
   /** Newer version tag allowed by the policy, null when the tag is the newest. */
   newestTag: text(),
+  /** When the tag was seen to move to `digest`, or its build date at the first check. */
+  digestSince: ts(),
+  /** Build date of `newestTag`. */
+  newestSince: ts(),
   checkedAt: ts(),
   error: text(),
   failures: integer().notNull().default(0),
@@ -228,6 +232,9 @@ export const images = sqliteTable("images", {
   policy: text().$type<TagPolicy>(),
   ignored: bool().notNull().default(false),
   skippedTarget: text(),
+  prereleases: bool().notNull().default(false),
+  /** Null uses the default from the settings. */
+  minAgeDays: integer(),
 });
 
 /** Sign-in for private registries. */
