@@ -1,0 +1,437 @@
+package docker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+// oldSuffix marks a replaced container until the new one is known to work.
+const oldSuffix = "-dockeruc-old"
+
+var (
+	// steadyTime is how long a container without a health check has to keep running.
+	steadyTime = 10 * time.Second
+	// healthTime limits the wait for a health check. A container still starting then is left alone.
+	healthTime = 5 * time.Minute
+	// selfTime is how long a new agent has to connect before the old one takes over again.
+	selfTime     = 2 * time.Minute
+	pollTime     = time.Second
+	digestFormat = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+)
+
+// Target names a service and the build it should run. Image has to be what the service uses already, so an update
+// can never bring in another image.
+type Target struct {
+	Project string `json:"project"`
+	Service string `json:"service"`
+	Image   string `json:"image"`
+	Digest  string `json:"digest"`
+}
+
+// Outcome tells the server how an update ended.
+type Outcome struct {
+	Updated bool
+	// RolledBack means the new build did not work and the old container runs again.
+	RolledBack bool
+}
+
+// splitImage returns the repository and tag of an image name. Names with a digest have no tag to follow.
+func splitImage(name string) (repo, tag string, err error) {
+	if strings.Contains(name, "@") {
+		return "", "", errors.New("the image is pinned to a digest")
+	}
+	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
+		return name[:i], name[i+1:], nil
+	}
+	return name, "latest", nil
+}
+
+func (c *Client) inspect(ctx context.Context, id string) (d details, err error) {
+	err = c.get(ctx, "/containers/"+url.PathEscape(id)+"/json", &d)
+	return d, err
+}
+
+func (c *Client) inspectImage(ctx context.Context, name string) (img imageDetails, err error) {
+	err = c.get(ctx, "/images/"+url.PathEscape(name)+"/json?manifests=1", &img)
+	return img, err
+}
+
+func (c *Client) act(ctx context.Context, id, action string) error {
+	return c.send(ctx, http.MethodPost, "/containers/"+url.PathEscape(id)+"/"+action, nil, nil)
+}
+
+// remove deletes a container. Its volumes always stay.
+func (c *Client) remove(ctx context.Context, id string) error {
+	err := c.send(ctx, http.MethodDelete, "/containers/"+url.PathEscape(id)+"?force=1&v=0", nil, nil)
+	if errors.Is(err, errNotFound) {
+		return nil
+	}
+	return err
+}
+
+func (c *Client) rename(ctx context.Context, id, name string) error {
+	return c.act(ctx, id, "rename?name="+url.QueryEscape(name))
+}
+
+func (c *Client) tag(ctx context.Context, id, repo, tag string) error {
+	query := url.Values{"repo": {repo}, "tag": {tag}}
+	return c.send(ctx, http.MethodPost, "/images/"+url.PathEscape(id)+"/tag?"+query.Encode(), nil, nil)
+}
+
+// platform is set when the image was built for another platform than Docker's own, else empty.
+func (c *Client) platform(ctx context.Context, img imageDetails) (string, error) {
+	var version struct{ Os, Arch string }
+	if err := c.get(ctx, "/version", &version); err != nil {
+		return "", err
+	}
+	if img.Architecture == "" || (img.Os == version.Os && img.Architecture == version.Arch) {
+		return "", nil
+	}
+	name := img.Os + "/" + img.Architecture
+	if img.Variant != "" {
+		name += "/" + img.Variant
+	}
+	return name, nil
+}
+
+// find returns the running containers of a service, after checking that each can be replaced.
+func (c *Client) find(ctx context.Context, target Target) ([]details, error) {
+	var all []container
+	if err := c.get(ctx, "/containers/json?all=1", &all); err != nil {
+		return nil, err
+	}
+	var found, others []details
+	for _, ctr := range all {
+		if strings.HasSuffix(name(ctr), oldSuffix) || strings.EqualFold(ctr.Labels["com.docker.compose.oneoff"], "true") {
+			continue
+		}
+		d, err := c.inspect(ctx, ctr.ID)
+		if errors.Is(err, errNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		project, service := owner(ctr)
+		if project == target.Project && service == target.Service {
+			found = append(found, d)
+		} else {
+			others = append(others, d)
+		}
+	}
+	if len(found) == 0 {
+		return nil, errors.New("the container does not exist any more")
+	}
+	for _, d := range found {
+		if image := str(d.Config, "Image"); image != target.Image {
+			return nil, fmt.Errorf("the container runs %s, not %s", image, target.Image)
+		}
+		if !d.State.Running {
+			return nil, fmt.Errorf("%s is not running", d.name())
+		}
+		if err := d.checkSupported(); err != nil {
+			return nil, err
+		}
+		if c.reachedThrough(d) {
+			return nil, errors.New("the agent reaches Docker through this container")
+		}
+		for _, other := range others {
+			for _, key := range []string{"NetworkMode", "IpcMode", "PidMode"} {
+				if mode := str(other.HostConfig, key); mode == "container:"+d.ID || mode == "container:"+d.name() {
+					return nil, fmt.Errorf("%s shares its network or processes, update both with Compose", other.name())
+				}
+			}
+		}
+	}
+	return found, nil
+}
+
+// reachedThrough reports whether DOCKER_HOST points at this container, for example a socket proxy.
+func (c *Client) reachedThrough(d details) bool {
+	u, err := url.Parse(c.host)
+	if err != nil || u.Scheme == "unix" {
+		return false
+	}
+	names := []string{d.name(), d.label("com.docker.compose.service"), str(d.Config, "Hostname")}
+	for _, endpoint := range d.NetworkSettings.Networks {
+		names = append(names, str(endpoint, "IPAddress"))
+		for _, alias := range list(endpoint, "Aliases") {
+			if text, ok := alias.(string); ok {
+				names = append(names, text)
+			}
+		}
+	}
+	return slices.Contains(names, u.Hostname())
+}
+
+// Update pulls one exact build of the image a service already uses and replaces the service's containers with it.
+// When the new container does not come up, the old one is put back.
+func (c *Client) Update(ctx context.Context, target Target) (Outcome, error) {
+	if !digestFormat.MatchString(target.Digest) {
+		return Outcome{}, errors.New("the digest is invalid")
+	}
+	repo, tag, err := splitImage(target.Image)
+	if err != nil {
+		return Outcome{}, err
+	}
+	found, err := c.find(ctx, target)
+	if err != nil {
+		return Outcome{}, err
+	}
+	oldImages := map[string]imageDetails{}
+	for _, d := range found {
+		oldImages[d.Image], err = c.inspectImage(ctx, d.Image)
+		if errors.Is(err, errNotFound) {
+			// Without it the owner's settings cannot be told from the image's defaults.
+			return Outcome{}, errors.New("the image it runs was deleted, create the container again once by hand")
+		}
+		if err != nil {
+			return Outcome{}, fmt.Errorf("could not read the current image: %w", err)
+		}
+	}
+	platform, err := c.platform(ctx, oldImages[found[0].Image])
+	if err != nil {
+		return Outcome{}, err
+	}
+	exact := repo + "@" + target.Digest
+	log.Printf("updating %s to %s", found[0].name(), exact)
+	if err := c.pull(ctx, exact, platform); err != nil {
+		return Outcome{}, fmt.Errorf("could not pull the image: %w", err)
+	}
+	img, err := c.inspectImage(ctx, exact)
+	if err != nil {
+		return Outcome{}, fmt.Errorf("could not read the new image: %w", err)
+	}
+	if err := c.tag(ctx, img.ID, repo, tag); err != nil {
+		return Outcome{}, fmt.Errorf("could not tag the new image: %w", err)
+	}
+
+	var outcome Outcome
+	for _, d := range found {
+		if d.Image == img.ID {
+			continue
+		}
+		if err := c.replace(ctx, d, oldImages[d.Image], img, platform); err != nil {
+			if !outcome.Updated {
+				// Compose would otherwise start the build that just failed.
+				if tagErr := c.tag(ctx, d.Image, repo, tag); tagErr != nil {
+					log.Printf("could not restore the tag of %s: %v", target.Image, tagErr)
+				}
+			}
+			var failed rolledBackError
+			outcome.RolledBack = errors.As(err, &failed)
+			return outcome, err
+		}
+		outcome.Updated = true
+	}
+	return outcome, nil
+}
+
+// rolledBackError is why a new container was given up. The old one runs again.
+type rolledBackError struct{ reason error }
+
+func (e rolledBackError) Error() string {
+	return "the new version did not work, the old one runs again: " + e.reason.Error()
+}
+
+// macOf reports whether a network hands out addresses on the real network, where a MAC address can be a choice.
+func (c *Client) macOf(ctx context.Context) func(string) bool {
+	return func(network string) bool {
+		var info struct{ Driver string }
+		err := c.get(ctx, "/networks/"+url.PathEscape(network), &info)
+		return err == nil && info.Driver == "macvlan"
+	}
+}
+
+func (c *Client) create(ctx context.Context, d details, old, next imageDetails, platform string) (string, error) {
+	first, rest := endpoints(d, c.macOf(ctx))
+	body, err := createBody(d, old, next, first)
+	if err != nil {
+		return "", err
+	}
+	query := url.Values{"name": {d.name()}}
+	if platform != "" {
+		query.Set("platform", platform)
+	}
+	var created struct {
+		ID string `json:"Id"`
+	}
+	if err := c.send(ctx, http.MethodPost, "/containers/create?"+query.Encode(), body, &created); err != nil {
+		return "", err
+	}
+	for network, endpoint := range rest {
+		request := object{"Container": created.ID, "EndpointConfig": endpoint}
+		if err := c.sendJSON(ctx, "/networks/"+url.PathEscape(network)+"/connect", request); err != nil {
+			return created.ID, fmt.Errorf("could not connect network %s: %w", network, err)
+		}
+	}
+	return created.ID, nil
+}
+
+// replace swaps one container. The new one is created before the old one stops, to keep the interruption short.
+func (c *Client) replace(ctx context.Context, d details, old, next imageDetails, platform string) error {
+	self := d.ID == c.selfID()
+	// Reports wait while the name moves, so none lacks the service.
+	c.swapping.Lock()
+	if err := c.rename(ctx, d.ID, d.name()+oldSuffix); err != nil {
+		c.swapping.Unlock()
+		return err
+	}
+	id, err := c.create(ctx, d, old, next, platform)
+	c.swapping.Unlock()
+	if err == nil && !self {
+		err = c.act(ctx, d.ID, "stop")
+	}
+	if err == nil {
+		err = c.act(ctx, id, "start")
+	}
+	if err == nil && self {
+		log.Print("started the new agent, waiting for it to take over")
+		return c.awaitTakeover(ctx, d, id)
+	}
+	if err == nil {
+		err = c.settle(ctx, id)
+	}
+	if err != nil {
+		return c.rollBack(ctx, d, id, err)
+	}
+	if err := c.remove(ctx, d.ID); err != nil {
+		log.Printf("could not remove the old container of %s: %v", d.name(), err)
+	}
+	return nil
+}
+
+// settle waits until a started container is healthy, or keeps running when it has no health check.
+func (c *Client) settle(ctx context.Context, id string) error {
+	started := time.Now()
+	for {
+		d, err := c.inspect(ctx, id)
+		if err != nil {
+			return err
+		}
+		health := ""
+		if d.State.Health != nil && d.State.Health.Status != "none" {
+			health = d.State.Health.Status
+		}
+		age := time.Since(started)
+		switch {
+		case !d.State.Running || d.State.Restarting || d.RestartCount > 0:
+			return fmt.Errorf("it stopped with exit code %d", d.State.ExitCode)
+		case health == "unhealthy":
+			return errors.New("its health check failed")
+		case health == "healthy", health == "" && age >= steadyTime, age >= healthTime:
+			return nil
+		}
+		if err := wait(ctx, pollTime); err != nil {
+			return err
+		}
+	}
+}
+
+func wait(ctx context.Context, d time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
+}
+
+// rollBack removes the new container, if there is one, and starts the old one under its name again.
+func (c *Client) rollBack(ctx context.Context, d details, newID string, reason error) error {
+	// The update may have failed because its time ran out.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
+	log.Printf("update of %s failed, restoring the old container: %v", d.name(), reason)
+	c.swapping.Lock()
+	defer c.swapping.Unlock()
+	if newID != "" {
+		if err := c.remove(ctx, newID); err != nil {
+			return fmt.Errorf("%w. The new container could not be removed: %v", reason, err)
+		}
+	}
+	if err := c.rename(ctx, d.ID, d.name()); err != nil {
+		return fmt.Errorf("%w. The old container is now called %s: %v", reason, d.name()+oldSuffix, err)
+	}
+	if err := c.act(ctx, d.ID, "start"); err != nil {
+		return fmt.Errorf("%w. The old container could not be started: %v", reason, err)
+	}
+	return rolledBackError{reason}
+}
+
+// awaitTakeover runs in the replaced agent. The new agent removes this container once it is connected, which ends
+// this process. If that does not happen, the new agent is given up.
+func (c *Client) awaitTakeover(ctx context.Context, d details, newID string) error {
+	if err := wait(ctx, selfTime); err != nil {
+		return c.rollBack(ctx, d, newID, err)
+	}
+	return c.rollBack(ctx, d, newID, errors.New("the new agent did not connect"))
+}
+
+var containerID = regexp.MustCompile(`/containers/([a-f0-9]{64})/`)
+
+// readSelfID finds the id of the container this process runs in, empty outside of one.
+func readSelfID() string {
+	data, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return ""
+	}
+	// Docker mounts these files from the container's own directory.
+	for _, line := range strings.Split(string(data), "\n") {
+		if !strings.Contains(line, " /etc/hostname ") && !strings.Contains(line, " /etc/resolv.conf ") {
+			continue
+		}
+		if match := containerID.FindStringSubmatch(line); match != nil {
+			return match[1]
+		}
+	}
+	return ""
+}
+
+// Recover finishes updates that were interrupted, for example by a restart of the machine. It also removes the agent
+// that this one replaced, so it runs once this agent is connected.
+func (c *Client) Recover(ctx context.Context) error {
+	var all []container
+	if err := c.get(ctx, "/containers/json?all=1", &all); err != nil {
+		return err
+	}
+	byName := map[string]container{}
+	for _, ctr := range all {
+		byName[name(ctr)] = ctr
+	}
+	for _, old := range all {
+		original, marked := strings.CutSuffix(name(old), oldSuffix)
+		if !marked {
+			continue
+		}
+		d, err := c.inspect(ctx, old.ID)
+		if err != nil {
+			return err
+		}
+		d.Name = original
+		current, replaced := byName[original]
+		if old.ID == c.selfID() {
+			// This agent was replaced and restarted before the new one took over.
+			go func() { log.Print(c.awaitTakeover(context.WithoutCancel(ctx), d, current.ID)) }()
+			continue
+		}
+		if replaced && current.State == "running" {
+			log.Printf("removing the replaced container of %s", original)
+			if err := c.remove(ctx, old.ID); err != nil {
+				return err
+			}
+			continue
+		}
+		log.Print(c.rollBack(ctx, d, current.ID, errors.New("the update was interrupted")))
+	}
+	return nil
+}

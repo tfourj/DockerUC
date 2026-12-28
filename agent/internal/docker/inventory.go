@@ -171,6 +171,8 @@ func (c *Client) Inventory(ctx context.Context) Inventory {
 }
 
 func (c *Client) collect(ctx context.Context) (Inventory, error) {
+	c.swapping.RLock()
+	defer c.swapping.RUnlock()
 	var version struct{ Version string }
 	if err := c.get(ctx, "/version", &version); err != nil {
 		return Inventory{}, err
@@ -183,7 +185,7 @@ func (c *Client) collect(ctx context.Context) (Inventory, error) {
 	images := map[string]image{}
 	services := map[[2]string]*Item{}
 	for _, ctr := range containers {
-		if strings.EqualFold(ctr.Labels["com.docker.compose.oneoff"], "true") {
+		if strings.EqualFold(ctr.Labels["com.docker.compose.oneoff"], "true") || strings.HasSuffix(name(ctr), oldSuffix) {
 			continue
 		}
 		imageName, err := c.imageName(ctx, ctr)
