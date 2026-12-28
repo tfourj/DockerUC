@@ -58,7 +58,7 @@ func TestInventory(t *testing.T) {
 		"/containers/json": `[
 			{"Id":"c1","Names":["/web-nginx-2"],"Image":"sha256:i1","ImageID":"sha256:i1","State":"exited","Labels":` + compose("web", "nginx") + `},
 			{"Id":"c2","Names":["/web-nginx-1"],"ImageID":"sha256:i1","State":"running","Labels":` + compose("web", "nginx") + `},
-			{"Id":"c3","Names":["/web-app-1"],"ImageID":"sha256:i2","State":"running","Labels":` + compose("web", "app") + `},
+			{"Id":"c3","Names":["/web-app-1"],"ImageID":"sha256:i2","State":"running","Labels":{"coolify.resourceName":"My-App","com.docker.compose.project":"web","com.docker.compose.service":"app"}},
 			{"Id":"c4","Names":["/web-app-run-1"],"ImageID":"sha256:i2","State":"running","Labels":{"com.docker.compose.oneoff":"True","com.docker.compose.project":"web","com.docker.compose.service":"app"}},
 			{"Id":"c5","Names":["/portainer"],"ImageID":"sha256:gone","State":"running","Labels":{}},
 			{"Id":"c6","Names":["/removed"],"ImageID":"sha256:i1","State":"running","Labels":{}}]`,
@@ -90,6 +90,8 @@ func TestInventory(t *testing.T) {
 	}
 	if app := byName["app"]; len(app.Digests) != 0 {
 		t.Errorf("image built by compose has digests: %v", app.Digests)
+	} else if app.ResourceName != "My-App" || nginx.ResourceName != "" {
+		t.Errorf("resource names: %q, %q", app.ResourceName, nginx.ResourceName)
 	}
 	if single := byName["portainer"]; single.Project != "" || len(single.Digests) != 0 {
 		t.Errorf("portainer: %+v", single)

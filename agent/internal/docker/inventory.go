@@ -17,17 +17,19 @@ type Inventory struct {
 
 // Item is a Compose service, or a container started without Compose.
 type Item struct {
-	Project   string            `json:"project"`
-	Service   string            `json:"service"`
-	Container string            `json:"container"`
-	Replicas  int               `json:"replicas"`
-	State     string            `json:"state"`
-	Image     string            `json:"image"`
-	ImageID   string            `json:"imageId"`
-	Digests   []string          `json:"digests"`
-	Labels    map[string]string `json:"labels"`
-	Env       map[string]string `json:"env"`
-	CreatedAt string            `json:"createdAt"`
+	Project string `json:"project"`
+	Service string `json:"service"`
+	// ResourceName is what the resource is called in Coolify, which uses random ids for projects.
+	ResourceName string            `json:"resourceName,omitempty"`
+	Container    string            `json:"container"`
+	Replicas     int               `json:"replicas"`
+	State        string            `json:"state"`
+	Image        string            `json:"image"`
+	ImageID      string            `json:"imageId"`
+	Digests      []string          `json:"digests"`
+	Labels       map[string]string `json:"labels"`
+	Env          map[string]string `json:"env"`
+	CreatedAt    string            `json:"createdAt"`
 }
 
 const (
@@ -249,17 +251,18 @@ func (c *Client) collect(ctx context.Context) (Inventory, error) {
 			digests = []string{}
 		}
 		services[key] = &Item{
-			Project:   cut(project, 255),
-			Service:   cut(service, 255),
-			Container: cut(name(ctr), 255),
-			Replicas:  replicas,
-			State:     cut(ctr.State, 32),
-			Image:     cut(imageName, 512),
-			ImageID:   ctr.ImageID,
-			Digests:   digests,
-			Labels:    versionLabels(img.Config.Labels),
-			Env:       versionEnv(img.Config.Env),
-			CreatedAt: cut(img.Created, 64),
+			Project:      cut(project, 255),
+			Service:      cut(service, 255),
+			ResourceName: cut(ctr.Labels["coolify.resourceName"], 255),
+			Container:    cut(name(ctr), 255),
+			Replicas:     replicas,
+			State:        cut(ctr.State, 32),
+			Image:        cut(imageName, 512),
+			ImageID:      ctr.ImageID,
+			Digests:      digests,
+			Labels:       versionLabels(img.Config.Labels),
+			Env:          versionEnv(img.Config.Env),
+			CreatedAt:    cut(img.Created, 64),
 		}
 	}
 	c.names = names
