@@ -43,7 +43,8 @@ function LatestVersion({ image }: { image: ImageItem }) {
 }
 
 function statusDetail(image: ImageItem): string | null {
-  if (image.checkError) return image.checkError;
+  if (image.status === "error") return image.checkError;
+  if (image.checkError) return `Last check failed, trying again: ${image.checkError}`;
   if (image.readyAt) return `Reported ${formatDateTime(image.readyAt)} if nothing newer comes out`;
   if (image.status === "prerelease") return `${image.tag} points at a pre-release now`;
   return image.checkedAt ? `Checked ${timeAgo(image.checkedAt)}` : null;

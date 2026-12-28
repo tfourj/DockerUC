@@ -122,6 +122,14 @@ function GeneralTab({ data, onSave }: { data: SettingsResponse; onSave: (p: Part
             onChange={(v) => setS({ ...s, minAgeDays: v })}
           />
           <NumberField
+            label="Failed checks before alert"
+            help="Failed checks are repeated after 15 minutes, 1 hour and 3 hours"
+            value={s.failedChecksBeforeAlert}
+            min={1}
+            max={20}
+            onChange={(v) => setS({ ...s, failedChecksBeforeAlert: v })}
+          />
+          <NumberField
             label="Agent update check (minutes)"
             value={s.agentUpdateCheckMinutes}
             min={5}
