@@ -1,9 +1,11 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CircleCheck, Loader2, RefreshCw } from "lucide-react";
+import { SwitchRow } from "@/components/common";
 import { CopyField } from "@/components/CopyField";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
@@ -15,8 +17,10 @@ export function InstallDialog({ server, onClose }: { server: ServerItem | null; 
   const serverId = server?.id;
   const enroll = useAction((id: string) => api.post<Enrollment>(`/servers/${id}/enroll`));
   const { mutate, reset } = enroll;
+  const [allowUpdates, setAllowUpdates] = useState(false);
   useEffect(() => {
     reset();
+    setAllowUpdates(server?.agent?.canUpdate ?? server?.autoUpdate ?? false);
     if (serverId) mutate(serverId);
   }, [serverId, mutate, reset]);
 
@@ -30,6 +34,7 @@ export function InstallDialog({ server, onClose }: { server: ServerItem | null; 
   // Reinstalling keeps the old agent listed until the new one paired, so its id tells them apart.
   const connected = !!agent?.connected && agent.id !== server?.agent?.id;
   const install = enroll.data;
+  const methods = allowUpdates ? install?.withUpdates : install;
 
   return (
     <Dialog open={!!server} onOpenChange={(open) => !open && onClose()}>
@@ -38,7 +43,7 @@ export function InstallDialog({ server, onClose }: { server: ServerItem | null; 
           <DialogTitle>Install the agent on {server?.name}</DialogTitle>
         </DialogHeader>
         {!install && !enroll.isError && <Loader2 className="text-muted-foreground mx-auto my-8 size-5 animate-spin" />}
-        {install && (
+        {install && methods && (
           <Tabs defaultValue="docker" className="min-w-0">
             <TabsList className="mb-2">
               <TabsTrigger value="docker">Docker Compose</TabsTrigger>
@@ -46,13 +51,18 @@ export function InstallDialog({ server, onClose }: { server: ServerItem | null; 
             </TabsList>
             <TabsContent value="docker" className="grid min-w-0 gap-3 text-sm">
               <p>Save as compose.yaml on the server, then run docker compose up -d in that folder.</p>
-              <CopyField value={install.compose} />
+              <CopyField value={methods.compose} />
             </TabsContent>
             <TabsContent value="binary" className="grid min-w-0 gap-3 text-sm">
               <p>Run as root on the server. It needs Linux with systemd.</p>
-              <CopyField value={install.command} />
+              <CopyField value={methods.command} />
             </TabsContent>
           </Tabs>
+        )}
+        {install && (
+          <SwitchRow label="Allow container updates" help="Lets DockerUC install newer builds on this server">
+            <Switch checked={allowUpdates} onCheckedChange={setAllowUpdates} />
+          </SwitchRow>
         )}
         <DialogFooter className="items-center gap-3 sm:justify-between">
           {connected ? (

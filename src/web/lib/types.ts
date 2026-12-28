@@ -19,6 +19,8 @@ export type Agent = {
   latestVersion: string | null;
   lastUpdateError: string | null;
   updateAvailable: boolean;
+  /** Container updates were allowed on the machine. */
+  canUpdate: boolean;
   keyFingerprint: string;
 };
 
@@ -34,12 +36,21 @@ export type ServerItem = {
   reportedAt: string | null;
   excludedImages: string[];
   excludedContainers: string[];
+  /** Newer builds are installed automatically, unless a service overrides it. */
+  autoUpdate: boolean;
   createdAt: string;
   agent: Agent | null;
   counts: { projects: number; services: number; updates: number; errors: number };
 };
 
-export type Enrollment = { expiresAt: string; command: string; compose: string; uninstallCommand: string };
+type InstallMethods = { command: string; compose: string };
+
+export type Enrollment = InstallMethods & {
+  expiresAt: string;
+  uninstallCommand: string;
+  /** The same with container updates allowed. */
+  withUpdates: InstallMethods;
+};
 
 export type ImageItem = {
   id: string;
@@ -75,6 +86,16 @@ export type ImageItem = {
   prereleases: boolean;
   /** Null uses the setting. */
   minAgeDays: number | null;
+  /** The agent may replace containers. */
+  canUpdate: boolean;
+  /** Newer build of the same tag that can be installed. Not ready means it is not old enough yet. */
+  build: { digest: string; latest: string | null; ready: boolean } | null;
+  /** Whether newer builds are installed automatically. */
+  auto: boolean;
+  /** Null uses the server's setting. */
+  autoUpdate: boolean | null;
+  updating: boolean;
+  updateError: string | null;
 };
 
 export type CheckProgress = { running: boolean; total: number; done: number };

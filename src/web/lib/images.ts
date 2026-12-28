@@ -41,7 +41,3 @@ export function latestLabel(image: ImageItem): string {
   if (image.level !== "rebuild") return image.latest ?? "-";
   return image.latest && image.latest !== image.current ? image.latest : shortDigest(image.latestDigest);
 }
-
-export function serviceLabel(image: Pick<ImageItem, "project" | "service">): string {
-  return image.project ? `${image.project}/${image.service}` : image.service;
-}

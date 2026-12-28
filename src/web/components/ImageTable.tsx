@@ -50,9 +50,15 @@ function statusDetail(image: ImageItem): string | null {
   return image.checkedAt ? `Checked ${timeAgo(image.checkedAt)}` : null;
 }
 
+function StatusBadge({ image }: { image: ImageItem }) {
+  if (image.updating) return <ToneBadge tone="info">Updating</ToneBadge>;
+  if (image.updateError) return <ToneBadge tone="error">Update failed</ToneBadge>;
+  return <ToneBadge tone={STATUS_TONES[image.status]}>{STATUS_LABELS[image.status]}</ToneBadge>;
+}
+
 function StatusCell({ image }: { image: ImageItem }) {
-  const detail = statusDetail(image);
-  const badge = <ToneBadge tone={STATUS_TONES[image.status]}>{STATUS_LABELS[image.status]}</ToneBadge>;
+  const detail = image.updating ? null : (image.updateError ?? statusDetail(image));
+  const badge = <StatusBadge image={image} />;
   if (!detail) return badge;
   return (
     <Tooltip>
@@ -86,7 +92,7 @@ function ImageRow({ image }: { image: ImageItem }) {
             <span className="text-muted-foreground font-mono text-xs sm:hidden">{image.current} →</span>
           )}
           <LatestVersion image={image} />
-          {image.status !== "update" && (
+          {(image.status !== "update" || image.updating || image.updateError) && (
             <span className="sm:hidden">
               <StatusCell image={image} />
             </span>

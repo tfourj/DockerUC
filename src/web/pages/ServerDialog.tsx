@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { COOLIFY_EXCLUSIONS } from "@shared/exclude";
-import { Field } from "@/components/common";
+import { Field, SwitchRow } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 import { useAction } from "@/lib/mutations";
@@ -12,6 +13,14 @@ import { useOnOpen } from "@/lib/use-on-open";
 
 const toLines = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
 const addLines = (text: string, lines: string[]) => [...new Set([...toLines(text), ...lines])].join("\n");
+
+/** How to allow container updates, which only works on the machine itself. */
+function autoUpdateHelp(server?: ServerItem): string {
+  const agent = server?.agent;
+  if (!agent || agent.canUpdate) return "Installs new builds of the tag in use, once old enough";
+  if (agent.mode === "binary") return "Run on the server first: dockeruc-agent allow-updates on";
+  return 'Set DOCKERUC_ALLOW_UPDATES: "true" in the agent\'s compose file first';
+}
 
 /** Create or edit a server. Creating one opens the agent install dialog afterwards. */
 export function ServerDialog({
@@ -29,7 +38,9 @@ export function ServerDialog({
   const [description, setDescription] = useState("");
   const [excludedImages, setExcludedImages] = useState("");
   const [excludedContainers, setExcludedContainers] = useState("");
+  const [autoUpdate, setAutoUpdate] = useState(false);
   useOnOpen(open, () => {
+    setAutoUpdate(server?.autoUpdate ?? false);
     setExcludedImages(server?.excludedImages.join("\n") ?? "");
     setExcludedContainers(server?.excludedContainers.join("\n") ?? "");
     setName(server?.name ?? "");
@@ -46,6 +57,7 @@ export function ServerDialog({
       const body = {
         name,
         description: description.trim() || null,
+        autoUpdate,
         excludedImages: toLines(excludedImages),
         excludedContainers: toLines(excludedContainers),
       };
@@ -89,6 +101,9 @@ export function ServerDialog({
               maxLength={300}
             />
           </Field>
+          <SwitchRow label="Update containers automatically" help={autoUpdateHelp(server)}>
+            <Switch checked={autoUpdate} onCheckedChange={setAutoUpdate} />
+          </SwitchRow>
           <Field
             label="Exclude containers"
             htmlFor="server-excluded-containers"

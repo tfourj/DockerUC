@@ -1,4 +1,16 @@
-import { BellOff, Clock, Code, ExternalLink, EyeOff, MoreHorizontal, RefreshCw, SkipForward, Tag } from "lucide-react";
+import {
+  BellOff,
+  CircleArrowUp,
+  Clock,
+  Code,
+  ExternalLink,
+  EyeOff,
+  MoreHorizontal,
+  RefreshCw,
+  Repeat,
+  SkipForward,
+  Tag,
+} from "lucide-react";
 import { imagePattern } from "@shared/exclude";
 import { TAG_POLICIES, TAG_POLICY_LABELS, parseTag, type TagPolicy } from "@shared/images";
 import { Button } from "@/components/ui/button";
@@ -46,7 +58,7 @@ function ChoiceMenu({
     <DropdownMenuSub>
       <DropdownMenuSubTrigger>
         <Icon />
-        {label}
+        <span className="truncate">{label}</span>
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent>
         <DropdownMenuRadioGroup
@@ -76,12 +88,22 @@ function LinkItem({ href, icon: Icon, label }: { href: string; icon: typeof Tag;
   );
 }
 
-/** Actions for an image. They apply on every server that uses it, except for excluding it. */
+/** Actions for an image. Except for updating and excluding, they apply on every server that uses it. */
 export function ImageMenu({ image }: { image: ImageItem }) {
   const key = image.imageKey;
   const invalidate = [["images"], ["servers"], ["overview"]];
   const check = useAction(() => api.post("/images/check", { key }), { invalidate });
   const change = useAction((set: ImageSettings) => api.patch("/images/settings", { key, ...set }), { invalidate });
+  const update = useAction(() => api.post(`/images/${image.id}/update`), {
+    invalidate,
+    success: `Updating ${image.service} on ${image.serverName}`,
+  });
+  const autoUpdate = useAction(
+    (enabled: boolean | null) => api.patch(`/images/${image.id}/auto-update`, { enabled }),
+    { invalidate },
+  );
+  // The update shown is another tag, while DockerUC installs the new build of the one in use.
+  const newerTag = image.status === "update" && image.level !== "rebuild";
   const hasLinks = image.registryUrl || image.sourceUrl;
   const exclude = useAction(
     (what: { images?: string[]; containers?: string[] }) => api.post(`/servers/${image.serverId}/exclude`, what),
@@ -96,6 +118,24 @@ export function ImageMenu({ image }: { image: ImageItem }) {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
+        {image.build && (
+          <DropdownMenuItem onClick={() => update.mutate(undefined)} disabled={image.updating}>
+            <CircleArrowUp />
+            {newerTag ? `Install new build of ${image.tag}` : "Update now"}
+          </DropdownMenuItem>
+        )}
+        {key && image.canUpdate && (
+          <>
+            <ChoiceMenu
+              icon={Repeat}
+              label={`Auto-update on ${image.serverName}`}
+              value={image.autoUpdate === null ? null : image.autoUpdate ? "on" : "off"}
+              options={[["on", "On"], ["off", "Off"]]}
+              onChange={(value) => autoUpdate.mutate(value === null ? null : value === "on")}
+            />
+            <DropdownMenuSeparator />
+          </>
+        )}
         {key && (
           <>
             <DropdownMenuItem onClick={() => check.mutate(undefined)} disabled={image.ignored}>

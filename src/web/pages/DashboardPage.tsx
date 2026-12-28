@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { Activity, Boxes, CircleArrowUp, Server } from "lucide-react";
+import { serviceLabel } from "@shared/images";
 import { EmptyState, StatCard, ToneBadge, type Tone } from "@/components/common";
 import { EventSummary } from "@/components/EventRow";
 import { Badge } from "@/components/ui/badge";
@@ -9,7 +10,7 @@ import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/componen
 import { Skeleton } from "@/components/ui/skeleton";
 import { UpdatesChart } from "@/components/UpdatesChart";
 import { api } from "@/lib/api";
-import { latestLabel, LEVEL_LABELS, serviceLabel } from "@/lib/images";
+import { latestLabel, LEVEL_LABELS } from "@/lib/images";
 import type { ImageItem, Overview } from "@/lib/types";
 
 type Alert = { key: string; tone: Tone; label: string; text: string };

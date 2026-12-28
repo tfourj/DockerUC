@@ -44,7 +44,10 @@ export function ImagesPage() {
   const { data, isPending } = useQuery({
     queryKey: ["images"],
     queryFn: () => api.get<ImagesResponse>("/images"),
-    refetchInterval: (query) => (query.state.data?.check.running ? 1_500 : 15_000),
+    refetchInterval: ({ state: { data } }) => {
+      const busy = data?.check.running || data?.images.some((image) => image.updating);
+      return busy ? 1_500 : 15_000;
+    },
   });
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState("");
