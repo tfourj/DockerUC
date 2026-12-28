@@ -173,6 +173,7 @@ export function checkImages(keys: string[], opts: { onlyNew?: boolean } = {}): P
       await Promise.all(Array.from({ length: CONCURRENCY }, worker));
       notifyUpdates(keys);
       notifyFailed(failed);
+      runAutoUpdates();
     })
     .catch((error) => log.error("image check run failed", { error }))
     .finally(() => {
