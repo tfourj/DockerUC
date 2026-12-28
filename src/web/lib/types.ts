@@ -140,6 +140,8 @@ export type Backup = {
   stop: boolean;
   sources: BackupSource[];
   skipped: string[];
+  /** Paths of the compose files in it. */
+  files: string[];
   images: BackupImage[];
   update: { service: string; image: string; digest: string } | null;
   error: string | null;

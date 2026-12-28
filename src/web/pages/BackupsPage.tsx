@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Archive, Plus, ShieldCheck, Trash2, Undo2 } from "lucide-react";
+import { Archive, FileText, Plus, ShieldCheck, Trash2, Undo2 } from "lucide-react";
 import { Link } from "react-router";
 import { EmptyState, PageHeader, ToneBadge, type Tone } from "@/components/common";
 import { ConfirmAction } from "@/components/confirm";
@@ -18,6 +18,7 @@ import { useAction } from "@/lib/mutations";
 import type { Backup, BackupsResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { BackupDialog } from "./BackupDialog";
+import { BackupFilesDialog } from "./BackupFilesDialog";
 
 const INVALIDATE = [["backups"], ["images"]];
 const isActive = (backup: Backup) => backup.status === "running" || backup.status === "restoring";
@@ -32,6 +33,7 @@ function state(backup: Backup): { tone: Tone; label: string } {
   if (backup.restoreError) return { tone: "error", label: "Restore failed" };
   if (!backup.chunks) return { tone: "warning", label: "Nothing saved" };
   if (backup.skipped.length) return { tone: "warning", label: "Partly saved" };
+  if (!backup.sources.length) return { tone: "success", label: "Compose only" };
   if (backup.verifyResult === "ok") return { tone: "success", label: "Verified" };
   return { tone: "success", label: "Done" };
 }
@@ -47,9 +49,10 @@ const listOf = (items: string[]) => items.join(", ") || "Nothing";
 
 /** What is in a backup, for the status and before a restore. */
 function Facts({ backup, className }: { backup: Backup; className?: string }) {
+  const saved = [...backup.sources.map(({ kind, name }) => `${kind} ${name}`), ...backup.files];
   const facts: [string, string | null | false][] = [
     ["Problem", backup.error ?? backup.restoreError],
-    ["Saved", backup.status !== "running" && listOf(backup.sources.map(({ kind, name }) => `${kind} ${name}`))],
+    ["Saved", backup.status !== "running" && listOf(saved)],
     ["Left out", listOf(backup.skipped)],
     ["Versions", listOf(backup.images.map(({ image }) => image))],
     ["Containers", backup.stop ? "Stopped during the backup" : "Kept running during the backup"],
@@ -151,6 +154,24 @@ function VerifyButton({ backup, blocked }: { backup: Backup; blocked: string | n
   );
 }
 
+function FilesButton({ backup, blocked }: { backup: Backup; blocked: string | null }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <HintButton
+        title="Compose files"
+        hint="Shows the compose file and .env the project had, to copy or download."
+        blocked={blocked}
+        aria-label={`Compose files of ${backup.name}`}
+        onClick={() => setOpen(true)}
+      >
+        <FileText />
+      </HintButton>
+      <BackupFilesDialog backup={backup} open={open} onOpenChange={setOpen} />
+    </>
+  );
+}
+
 function DeleteButton({ backup }: { backup: Backup }) {
   const { name } = backup;
   const remove = useAction(() => api.delete(`/backups/${backup.id}`), {
@@ -188,6 +209,7 @@ function BackupRow({ backup, blocked }: { backup: Backup; blocked: Blocked }) {
   const usable = backup.chunks > 0 && (backup.status === "done" || backup.status === "restoring");
   const noStorage = blocked.storage ? null : "No backup storage is set up";
   const busy = blocked.busyServers.has(serverId) ? "A backup or restore is running on this server" : null;
+  const noData = backup.sources.length ? null : "It holds no data, only the compose files";
   const verifying = blocked.verifying ? "A backup is being verified" : null;
   const took = finishedAt ? Date.parse(finishedAt) - Date.parse(createdAt) : null;
   const reason = backup.update ? `Before updating ${backup.updateName}` : "By hand";
@@ -222,9 +244,12 @@ function BackupRow({ backup, blocked }: { backup: Backup; blocked: Blocked }) {
         <StatusCell backup={backup} />
       </TableCell>
       <TableCell className="pr-2 text-right whitespace-nowrap sm:pr-4">
-        {usable && <VerifyButton backup={backup} blocked={noStorage ?? verifying} />}
-        {usable && serverId && <RestoreButton backup={backup} blocked={noStorage ?? busy} />}
-        <DeleteButton backup={backup} />
+        <div className="ml-auto flex w-18 flex-wrap justify-end sm:w-auto">
+          {usable && backup.files.length > 0 && <FilesButton backup={backup} blocked={noStorage} />}
+          {usable && <VerifyButton backup={backup} blocked={noStorage ?? verifying} />}
+          {usable && serverId && <RestoreButton backup={backup} blocked={noData ?? noStorage ?? busy} />}
+          <DeleteButton backup={backup} />
+        </div>
       </TableCell>
     </TableRow>
   );
@@ -269,7 +294,7 @@ export function BackupsPage() {
                 <TableHead>Created</TableHead>
                 <TableHead className="hidden w-36 sm:table-cell">Size</TableHead>
                 <TableHead className="hidden w-36 sm:table-cell">Status</TableHead>
-                <TableHead className="w-32 sm:w-36" />
+                <TableHead className="w-24 sm:w-44" />
               </TableRow>
             </TableHeader>
             <TableBody>

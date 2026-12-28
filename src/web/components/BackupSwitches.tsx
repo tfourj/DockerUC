@@ -21,7 +21,10 @@ export function BackupSwitches({
       >
         <Switch checked={stop} onCheckedChange={onStop} />
       </SwitchRow>
-      <SwitchRow label="Include mounted folders" help="Otherwise only Docker volumes are saved, not paths like ./data">
+      <SwitchRow
+        label="Include mounted folders"
+        help="Otherwise only Docker volumes and the compose files are saved, not paths like ./data"
+      >
         <Switch checked={folders} onCheckedChange={onFolders} />
       </SwitchRow>
     </>
