@@ -28,7 +28,7 @@ DockerUC/
 │   │   ├── crypto/                  AES-GCM secret box, Ed25519 signing, encrypted agent session
 │   │   ├── agents/                  Agent protocol, enrollment, WebSocket hub, release checks
 │   │   ├── registry/                Registry API client and sign-in
-│   │   ├── images/                  Reported images, scheduled checks, update alerts
+│   │   ├── images/                  Reported images, scheduled checks, update alerts, container updates
 │   │   ├── notify/                  Channel config, providers, templates, delivery retries
 │   │   └── routes/                  REST API for the UI and public agent endpoints
 │   └── web/                         React UI
@@ -37,7 +37,7 @@ DockerUC/
 │       └── pages/                   Dashboard, Servers, Images, Events, Channels, Logs, Settings, auth
 ├── agent/                           Go agent with its image and its install and uninstall scripts
 │   ├── internal/core/               Pairing, encrypted connection, commands, updates, service file
-│   ├── internal/docker/             Read-only Docker API client and image inventory
+│   ├── internal/docker/             Docker API client, image inventory, container updates
 │   └── cmd/dockeruc-agent/          Agent command and its handlers
 ├── tests/                           bun test suites
 ├── docs/                            Configuration, build guide, versioning, database and logo

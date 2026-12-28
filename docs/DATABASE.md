@@ -23,14 +23,14 @@ agents know the server by.
 ## Servers and agents
 
 **`servers`** name, description, whether the agent is online, the Docker version, `docker_error` when the agent cannot
-read Docker, and the patterns in `excluded_images` and `excluded_containers`.
+read Docker, the patterns in `excluded_images` and `excluded_containers`, and `auto_update` for its containers.
 
 **`agents`** one per server: `public_key` (Ed25519, signs the handshake), `mode` (`binary` or `docker`), version, os,
-arch, hostname, update state and `auto_update`.
+arch, hostname, update state, `auto_update` and `can_update` (container updates allowed on the machine).
 
 **`enrollment_tokens`** one-time install tokens, stored as SHA-256 only, 15 minutes valid.
 
-**`commands`** commands sent to agents, with status, expiry and error.
+**`commands`** commands sent to agents, with payload, status, expiry and error.
 
 ## Images
 
@@ -44,6 +44,9 @@ arch, hostname, update state and `auto_update`.
 | `image_key`                 | Row in `images`, null when there is no tag to follow        |
 | `image_id`, `digests`, `version`, `source_url` | What is installed                        |
 | `notified_target`           | Update already notified, so each is sent once               |
+
+**`service_updates`** one row per server, project and service: its own `auto_update` choice and the `status`, `target`
+digest and error of its last container update. Kept when the service is gone for a while.
 
 **`images`** what the registry offers for each `registry/repository:tag`, shared by all servers
 

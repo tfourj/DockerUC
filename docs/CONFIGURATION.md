@@ -31,11 +31,8 @@ The agent runs on Linux (amd64, arm64 or armv7). It connects out to `BASE_URL`, 
 ### Docker Compose
 
 Save the shown file as `compose.yaml` and run `docker compose up -d`. The token can stay in the file, it is not used
-again once paired. Update the agent like any other container:
-
-```bash
-docker compose pull && docker compose up -d
-```
+again once paired. Update the agent like any other container, with `docker compose pull && docker compose up -d`, or
+let it update itself (see [Update containers](#update-containers)).
 
 ### Binary
 
@@ -50,6 +47,7 @@ Without a root shell use `| sudo sh -s -- ...`. New agents update automatically 
 
 ```bash
 dockeruc-agent status              # pairing and version
+dockeruc-agent allow-updates on    # let DockerUC update containers, then restart the service
 journalctl -u dockeruc-agent -f    # logs
 curl -fsSL https://raw.githubusercontent.com/tfourj/DockerUC/main/agent/uninstall.sh | sh    # remove
 ```
@@ -58,12 +56,14 @@ If you unpair an offline agent, run `dockeruc-agent reset --confirm` on the serv
 
 ### What the agent can access
 
-The agent only sends read requests to Docker, and DockerUC has no command that changes a container. It reports
-container, project and image names, digests, image labels and version variables, never other environment variables.
+The agent only sends read requests to Docker unless you allow [container updates](#update-containers) on its machine.
+Even then it only installs another build of an image a container already uses; it cannot start other images or run
+commands. It reports container, project and image names, digests, image labels and version variables, never other
+environment variables.
 
 Access to `docker.sock` still means full control of Docker, and mounting it with `:ro` does not limit that. To
 restrict it, put a socket proxy that allows `containers`, `images`, `info` and `version` in front and point the agent
-at it:
+at it. Container updates also need `networks` and `POST` requests.
 
 ```yaml
 environment:
@@ -107,6 +107,34 @@ already run one. DockerUC cannot stop `docker compose pull` from fetching a pre-
 tag like `1.28.4` for images where that happens.
 
 Changes made in the image menu apply on every server that uses the image.
+
+### Update containers
+
+DockerUC can install new builds of the tag a container already uses, for example when `latest` or `16-alpine` moves. A
+newer version tag such as `1.27` to `1.29` is only reported, since the tag is set in your compose file.
+
+This is off until you allow it on each machine:
+
+- **Docker Compose:** set `DOCKERUC_ALLOW_UPDATES: "true"` in the agent's environment and run `docker compose up -d`.
+- **Binary:** run `dockeruc-agent allow-updates on` and `systemctl restart dockeruc-agent`.
+
+**Allow container updates** in the install dialog does this for new agents. Then use **Update now** in an image menu, or
+turn on **Update containers automatically** under **Edit** in the server menu. **Auto-update** in the image menu
+overrides that for one service, for example to keep a database out. Automatic updates wait for the minimum age and
+leave out ignored, skipped and stopped services.
+
+The agent pulls the exact build DockerUC checked and replaces the container with the same settings, networks and
+volumes. If the new container stops within 10 seconds or its health check fails, the old one is started again, you get
+a **Container update failed** notification, and that build is not tried again automatically. Data the new version
+already changed in a volume is not restored, so keep backups.
+
+Images are pulled without the sign-ins from **Settings → Registries**, so private images cannot be updated this way.
+Containers started with `--rm`, Swarm services and containers whose network another container shares are refused. Old
+images stay on disk until you run `docker image prune`.
+
+**DockerUC and its agent** update the same way: run an agent on the machine that hosts DockerUC, and both appear in
+**Images** as `dockeruc` and `dockeruc-agent`. DockerUC is unavailable for a few seconds meanwhile. A new agent that
+does not connect within 2 minutes is replaced by the old one.
 
 ### Exclude images
 

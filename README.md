@@ -21,13 +21,14 @@
 - Current and latest version of each image, marked as major, minor, patch or a new build of the same tag
 - Lightweight Linux agent, run with Docker Compose or as a systemd service, no open ports or certificates
 - Agent connection encrypted end to end, also over plain HTTP
-- Agents only read from Docker and never change a container
+- Agents only read from Docker unless you allow container updates on a server
 - Docker Hub, GHCR, Quay, LSCR and any other registry, with sign-ins for private images
 - Minimum age for updates, and pre-releases left out even when `latest` points at one
 - Exclude containers and images per server, with a preset for Coolify
 - Skip a version, ignore an image or choose which updates to follow for each one
 - Alerts for new updates, installed updates, failed checks and unreachable servers
-- Automatic updates for agents installed as a service
+- Optional automatic container updates, undone when the new build does not start
+- DockerUC and its agents can update themselves
 - Custom message templates
 - Two-factor authentication and optional notifications for new sign-ins
 - Dashboard with available updates, update history and event log

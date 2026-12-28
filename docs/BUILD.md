@@ -25,6 +25,7 @@ bun run typecheck    # TypeScript
 bun run build        # frontend into dist/web
 bun run db:generate  # create a migration after editing src/server/db/schema.ts
 cd agent && go test ./...
+DOCKERUC_TEST_DOCKER=1 go test ./internal/docker    # also replaces its own test containers on the local Docker
 ```
 
 Run an agent from source against a local Docker:
