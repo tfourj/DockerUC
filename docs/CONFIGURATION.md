@@ -177,6 +177,9 @@ images stay on disk until you run `docker image prune`.
 does not connect within 2 minutes is replaced by the old one. The image of the agent is also checked as soon as a new
 agent release is found, and by **Check agent release** in **Settings → General**.
 
+An agent that needs a newer DockerUC is not updated before it, also not by hand, and shows **Update DockerUC first**.
+With automatic updates, DockerUC is installed first once it is old enough, and its agents follow.
+
 ### Change the version
 
 Where container updates are allowed, the image menu has **Update to** for the newest version of the same major version
