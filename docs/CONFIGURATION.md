@@ -84,7 +84,7 @@ DockerUC is reachable from outside.
 DockerUC asks the registries itself, every 6 hours by default, so the servers need no registry access for checks.
 Images used by several servers are checked once.
 
-**Images** shows a box for each server, which opens its services. A search or status looks through all servers.
+**Images** shows a box for each server, which opens its services, those with an update first. A search or status looks through all servers.
 
 Coolify gives its projects random ids. With agent 0.3.1 or newer, DockerUC shows the names of the resources instead,
 in messages too. Turn off **Coolify names** in **Settings → General** to see the ids. Patterns to exclude projects

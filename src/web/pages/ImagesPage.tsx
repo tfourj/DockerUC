@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Boxes, RefreshCw, Server } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import type { ImageStatus } from "@shared/images";
+import { updatesFirst } from "@shared/sort";
 import { EmptyState, PageHeader, ToneBadge } from "@/components/common";
 import { ImageTable } from "@/components/ImageTable";
 import { Button } from "@/components/ui/button";
@@ -107,7 +108,7 @@ function ServerServices({ server, named }: { server: ServerImages; named: boolea
           )}
         </CardHeader>
       )}
-      <ImageTable images={server.images} />
+      <ImageTable images={updatesFirst(server.images)} />
     </Card>
   );
 }
