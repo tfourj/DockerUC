@@ -25,32 +25,45 @@ function CurrentVersion({ image }: { image: ImageItem }) {
   );
 }
 
-function OfferLabel({ offer, built }: { offer: ImageOffer; built?: string | null }) {
+function OfferLabel({ offer, built, waiting }: { offer: ImageOffer; built: string | null; waiting: boolean }) {
+  const title = waiting && offer.readyAt ? `Old enough ${formatDateTime(offer.readyAt)}` : null;
   return (
-    <span className="flex flex-wrap items-center gap-1.5" title={built ? `Built ${formatDateTime(built)}` : undefined}>
-      <span className="font-mono text-xs font-semibold">{latestLabel(offer)}</span>
+    <span
+      className="flex flex-wrap items-center gap-1.5"
+      title={title ?? (built ? `Built ${formatDateTime(built)}` : undefined)}
+    >
+      <span className={cn("font-mono text-xs", waiting ? "text-muted-foreground" : "font-semibold")}>
+        {latestLabel(offer)}
+      </span>
       <Badge variant="outline" className={cn(offer.level === "major" && "border-warning/40 text-warning")}>
         {LEVEL_LABELS[offer.level]}
       </Badge>
+      {waiting && <Badge variant="secondary">Waiting</Badge>}
     </span>
   );
 }
 
-/** The update that matters most, then the others that are ready, such as suggested versions. */
+/** The update that matters most, then the others that are ready or not old enough yet. */
 function LatestVersion({ image }: { image: ImageItem }) {
-  const offers = image.offers.filter((offer) => offer.target === image.target || offer.status === "update");
+  const offers = image.offers.filter(({ target, status }) => {
+    return target === image.target || status === "update" || status === "waiting";
+  });
   if (!offers.length) return <span className="text-muted-foreground font-mono text-xs">{image.latest ?? "-"}</span>;
   offers.sort((a, b) => Number(b.target === image.target) - Number(a.target === image.target));
   return offers.map((offer) => (
-    // The registry's build date belongs to the tag in use, not to a newer one.
-    <OfferLabel key={offer.target} offer={offer} built={offer.level === "rebuild" ? image.latestCreatedAt : null} />
+    <OfferLabel
+      key={offer.target}
+      offer={offer}
+      built={offer.target === image.latestDigest ? image.latestCreatedAt : null}
+      waiting={offer.status === "waiting" && offer.target !== image.target}
+    />
   ));
 }
 
 function statusDetail(image: ImageItem): string | null {
   if (image.status === "error") return image.checkError;
   if (image.checkError) return `Last check failed, trying again: ${image.checkError}`;
-  if (image.readyAt) return `Reported ${formatDateTime(image.readyAt)} if nothing newer comes out`;
+  if (image.readyAt) return `Old enough ${formatDateTime(image.readyAt)}`;
   if (image.status === "prerelease") return `${image.tag} points at a pre-release now`;
   if (!image.checkedAt) return null;
   const checked = timeAgo(image.checkedAt);

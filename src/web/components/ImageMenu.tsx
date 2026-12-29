@@ -23,7 +23,7 @@ import { Link } from "react-router";
 import { toast } from "sonner";
 import { BACKUP_MODE_LABELS, BACKUP_MODES, type BackupMode } from "@shared/backups";
 import { imagePattern } from "@shared/exclude";
-import { ageLabel, TAG_POLICIES, TAG_POLICY_LABELS, parseTag, type TagPolicy } from "@shared/images";
+import { ageLabel, parseTag, shortDigest, TAG_POLICIES, TAG_POLICY_LABELS, type TagPolicy } from "@shared/images";
 import { AgeDialog } from "@/components/AgeDialog";
 import { ConfirmAction } from "@/components/confirm";
 import { Button } from "@/components/ui/button";
@@ -44,7 +44,7 @@ import {
 import { api } from "@/lib/api";
 import { changedSettings, latestLabel } from "@/lib/images";
 import { useAction } from "@/lib/mutations";
-import type { GroupsResponse, ImageItem, ImageOffer, ServiceSettings } from "@/lib/types";
+import type { GroupsResponse, ImageItem, ImageOffer, InstallableBuild, ServiceSettings } from "@/lib/types";
 
 /** Radio value for "use the setting". Radix does not allow an empty value. */
 const DEFAULT = "default";
@@ -254,6 +254,15 @@ function GroupMenu({ image, onChange }: { image: ImageItem; onChange: (groupId: 
   );
 }
 
+/** Names the build when there is more than one to choose from. */
+function installLabel(image: ImageItem, { digest, latest }: InstallableBuild): string {
+  if (image.builds.length > 1) {
+    const unique = latest && image.builds.filter((build) => build.latest === latest).length === 1;
+    return `Install ${unique ? latest : shortDigest(digest)}`;
+  }
+  return image.versions.length ? `Install new build of ${image.tag}` : "Update now";
+}
+
 /** Actions for a service. Its settings are its own, or those of its group. */
 export function ImageMenu({ image }: { image: ImageItem }) {
   const key = image.imageKey;
@@ -262,7 +271,7 @@ export function ImageMenu({ image }: { image: ImageItem }) {
   const change = useAction((set: SettingsChange) => api.patch(`/images/${image.id}/settings`, set), {
     invalidate: [...invalidate, ["groups"]],
   });
-  const update = useAction(() => api.post(`/images/${image.id}/update`), {
+  const update = useAction((digest: string) => api.post(`/images/${image.id}/update`, { digest }), {
     invalidate,
     success: `Updating ${image.serviceName} on ${image.serverName}`,
   });
@@ -284,12 +293,16 @@ export function ImageMenu({ image }: { image: ImageItem }) {
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-56">
-          {image.build && (
-            <DropdownMenuItem onClick={() => update.mutate(undefined)} disabled={image.updating || !!image.busy}>
+          {image.builds.map((build) => (
+            <DropdownMenuItem
+              key={build.digest}
+              onClick={() => update.mutate(build.digest)}
+              disabled={image.updating || !!image.busy}
+            >
               <CircleArrowUp />
-              {image.versions.length ? `Install new build of ${image.tag}` : "Update now"}
+              <span className="truncate">{installLabel(image, build)}</span>
             </DropdownMenuItem>
-          )}
+          ))}
           {image.versions.map((version) => (
             <VersionItem key={version} image={image} version={version} onClosed={() => setOpen(false)} />
           ))}

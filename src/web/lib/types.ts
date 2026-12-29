@@ -72,6 +72,8 @@ export type ServiceSettings = {
   ignored: boolean;
 };
 
+export type InstallableBuild = { digest: string; latest: string | null; ready: boolean };
+
 export type ImageItem = ServiceSettings & {
   id: string;
   serverId: string;
@@ -101,6 +103,8 @@ export type ImageItem = ServiceSettings & {
   /** When a waiting update is old enough. */
   readyAt: string | null;
   registryUrl: string | null;
+  /** The build the tag points at now. */
+  latestDigest: string | null;
   latestCreatedAt: string | null;
   checkedAt: string | null;
   checkError: string | null;
@@ -109,7 +113,9 @@ export type ImageItem = ServiceSettings & {
   /** The agent may replace containers. */
   canUpdate: boolean;
   /** Newer build of the same tag that can be installed. Not ready means it is not old enough yet. */
-  build: { digest: string; latest: string | null; ready: boolean } | null;
+  build: InstallableBuild | null;
+  /** That build, and the newest one if it still has to wait. */
+  builds: InstallableBuild[];
   /** Tags of newer versions that can be installed. */
   versions: string[];
   /** Whether newer builds are installed automatically. */
