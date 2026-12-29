@@ -115,8 +115,18 @@ skipped. Use a tag that moves, like `18-alpine`, to get minor versions as update
 suggestion**, which each channel can turn off.
 
 **Minimum age** in **Settings → General** (1 day by default) holds back an update until it is that old, in minutes,
-hours or days. The image menu changes it for one service. A newer release starts the wait again. For moving tags like
-`latest`, the age counts from when DockerUC saw the tag move.
+hours or days. The image menu changes it for one service. For moving tags like `latest`, the age counts from when
+DockerUC saw the tag move.
+
+Each release waits on its own. When the newest one is too young, the newest one before it that is old enough is offered
+and installed, so images with frequent releases still get updates. For a moving tag, DockerUC remembers the builds it
+saw and leaves out:
+
+- builds the tag stayed on for less than half of the minimum age, as broken or malicious ones are usually replaced soon
+- builds the registry deleted, and those the tag went back from
+
+An image that is rebuilt more often than that, for example daily with a minimum age of 7 days, still waits until a build
+stays long enough. Use a shorter minimum age for it, and check for updates several times within half of it.
 
 Services with settings of their own have a blue icon, hover it to see them. **Changed settings** in the status filter
 lists them, and **Reset settings** in the image menu brings back the defaults.
