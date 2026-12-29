@@ -160,7 +160,7 @@ function FilesButton({ backup, blocked }: { backup: Backup; blocked: string | nu
     <>
       <HintButton
         title="Compose files"
-        hint="Shows the compose file and .env the project had, to copy or download."
+        hint="Shows the compose file the project had, without its secrets."
         blocked={blocked}
         aria-label={`Compose files of ${backup.name}`}
         onClick={() => setOpen(true)}

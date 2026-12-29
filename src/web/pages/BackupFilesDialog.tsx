@@ -1,7 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Download } from "lucide-react";
 import { CopyField } from "@/components/CopyField";
-import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
@@ -9,18 +7,15 @@ import { formatDateTime } from "@/lib/format";
 import type { Backup } from "@/lib/types";
 import type { BackupFile } from "../../shared/backups";
 
-function download({ path, content }: BackupFile) {
-  const url = URL.createObjectURL(new Blob([content], { type: "text/plain" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = path.split("/").at(-1)!;
-  link.click();
-  URL.revokeObjectURL(url);
+/** Prints the original on the machine that runs DockerUC. */
+function originalCommand(id: string, path: string): string {
+  const quoted = `'${path.replaceAll("'", `'\\''`)}'`;
+  return `docker exec dockeruc bun src/server/cli.ts backup-file ${id} ${quoted}`;
 }
 
 type Props = { backup: Backup; open: boolean; onOpenChange: (open: boolean) => void };
 
-/** Shows the compose files in a backup. They hold passwords, so they are only loaded while it is open. */
+/** Shows the compose files in a backup. The server leaves out their secrets. */
 export function BackupFilesDialog({ backup, open, onOpenChange }: Props) {
   const { data, error } = useQuery({
     queryKey: ["backup-files", backup.id],
@@ -42,14 +37,14 @@ export function BackupFilesDialog({ backup, open, onOpenChange }: Props) {
         {!data && !error && <Skeleton className="h-40" />}
         {data?.files.map((file) => (
           <div key={file.path} className="grid min-w-0 gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <p className="min-w-0 font-mono text-xs break-all">{file.path}</p>
-              <Button variant="outline" size="sm" onClick={() => download(file)}>
-                <Download />
-                Download
-              </Button>
-            </div>
-            <CopyField value={file.content} />
+            <p className="font-mono text-xs break-all">{file.path}</p>
+            {file.content === null ? (
+              <p className="text-muted-foreground text-sm">Not shown, it can hold secrets</p>
+            ) : (
+              <CopyField value={file.content} />
+            )}
+            <p className="text-muted-foreground text-xs">Original, on the machine that runs DockerUC:</p>
+            <CopyField value={originalCommand(backup.id, file.path)} />
           </div>
         ))}
       </DialogContent>

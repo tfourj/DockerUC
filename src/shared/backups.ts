@@ -15,8 +15,8 @@ export type VerifyResult = "ok" | "damaged" | "unknown";
 /** A volume, or a folder of the machine that is mounted into a container. */
 export type BackupSource = { kind: "volume" | "folder"; name: string };
 
-/** A compose file, or the .env next to it. */
-export type BackupFile = { path: string; content: string };
+/** A compose file without its secrets, or the .env next to it. Null when the content is not shown. */
+export type BackupFile = { path: string; content: string | null };
 
 /** The build a service ran when its project was backed up. */
 export type BackupImage = { service: string; image: string; digest: string };

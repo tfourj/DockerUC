@@ -5,6 +5,7 @@ import { agentHub } from "../agents/hub";
 import { backupKey, deleteBackup, scopeLabel, scopeName, startBackup, startRestore } from "../backups/jobs";
 import { readFiles } from "../backups/files";
 import { download } from "../backups/objects";
+import { redactFile } from "../backups/redact";
 import { getStorage, publicStorage, removeStorage, saveStorage, storageInput } from "../backups/storage";
 import { startVerify, verifyProgress } from "../backups/verify";
 import { db } from "../db/client";
@@ -71,6 +72,7 @@ backupRoutes.post("/:id/verify", (c) => {
 });
 
 /** The compose files in a backup. They hold passwords, so they are only read when asked for. */
+/** Secrets never leave the server here. The originals are only given by cli.ts. */
 backupRoutes.get("/:id/files", async (c) => {
   const backup = findBackup(c.req.param("id"));
   if (!backup) return c.json({ error: "not found" }, 404);
@@ -79,7 +81,7 @@ backupRoutes.get("/:id/files", async (c) => {
   c.header("Cache-Control", "no-store");
   try {
     const files = await readFiles(backupKey(backup.id), backup.chunks, (index) => download(backup, index));
-    return c.json({ files });
+    return c.json({ files: files.map(redactFile) });
   } catch (error) {
     return c.json({ error: `The compose files could not be read: ${errorMessage(error)}` }, 502);
   }

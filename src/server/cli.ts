@@ -1,6 +1,9 @@
 import { and, eq } from "drizzle-orm";
+import { readFiles } from "./backups/files";
+import { backupKey } from "./backups/jobs";
+import { download } from "./backups/objects";
 import { db, runMigrations } from "./db/client";
-import { account, session, twoFactor, user } from "./db/schema";
+import { account, backups, session, twoFactor, user } from "./db/schema";
 import { auth } from "./auth/auth";
 
 // Recovery commands, run inside the container: `bun src/server/cli.ts <command>`
@@ -39,10 +42,28 @@ function disableTwoFactor() {
   console.log(`Two-factor authentication turned off for ${owner.email}.`);
 }
 
+/** Prints a compose file or .env of a backup as it was saved. The web app never shows their secrets. */
+async function backupFile(id: string | undefined, path: string | undefined) {
+  const backup = id && db.select().from(backups).where(eq(backups.id, id)).get();
+  if (!backup) {
+    console.error("Usage: backup-file <backup-id> <path>");
+    process.exit(1);
+  }
+  const files = await readFiles(backupKey(backup.id), backup.chunks, (index) => download(backup, index));
+  const file = files.find((file) => file.path === path);
+  if (!file) {
+    console.error(["Files in this backup:", ...files.map((file) => `  ${file.path}`)].join("\n"));
+    process.exit(1);
+  }
+  await Bun.write(Bun.stdout, file.content);
+  process.exit(0);
+}
+
 const [command, ...args] = process.argv.slice(2);
 if (command === "reset-password") await resetPassword(args[0]);
 else if (command === "disable-2fa") disableTwoFactor();
+else if (command === "backup-file") await backupFile(args[0], args[1]);
 else {
-  console.log("Commands:\n  reset-password <new-password>\n  disable-2fa");
+  console.log("Commands:\n  reset-password <new-password>\n  disable-2fa\n  backup-file <backup-id> <path>");
   process.exit(command ? 1 : 0);
 }

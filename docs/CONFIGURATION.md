@@ -199,7 +199,8 @@ A backup holds the Docker volumes of all containers in the project, and the vers
 left out. **Partly saved** means something was left out, hover it to see what.
 
 The compose files and the `.env` next to them are always included, also for projects without data, which show
-**Compose only**. The paper icon shows them to copy or download. A restore does not write them back, except for the
+**Compose only**. The paper icon shows the compose files with passwords and other values hidden, and never the content
+of `.env`. The originals can only be [read on the machine](#read-a-saved-file) that runs DockerUC. A restore does not write them back, except for the
 version of an image. This needs agent 0.3.2 or newer.
 
 **Verify** downloads a backup to DockerUC and checks that every part is there, unchanged and can be decrypted. It needs
@@ -277,4 +278,12 @@ If you lose your authenticator app and backup codes, turn off two-factor authent
 
 ```bash
 docker exec -it dockeruc bun src/server/cli.ts disable-2fa
+```
+
+## Read a saved file
+
+Prints a compose file or `.env` from a backup, with its secrets. The paper icon in **Backups** shows the full command:
+
+```bash
+docker exec dockeruc bun src/server/cli.ts backup-file <backup-id> /srv/app/.env > .env
 ```

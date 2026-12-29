@@ -1,7 +1,6 @@
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import { z } from "zod";
-import type { BackupFile } from "../../shared/backups";
 import { openObject } from "./objects";
 
 /** Entries at the start of a backup. Keep in sync with agent/internal/docker/backup.go. */
@@ -28,7 +27,7 @@ function findEntry(tar: Buffer): Buffer | null | undefined {
   return null;
 }
 
-/** Reads the compose files of a backup. They come first, so only its first objects are downloaded. */
+/** Reads the compose files of a backup, with their secrets. They come first, so only its first objects are downloaded. */
 export async function readFiles(key: Buffer, count: number, read: (index: number) => Promise<Buffer>) {
   let found: Buffer | null | undefined;
   async function* objects() {
@@ -54,5 +53,5 @@ export async function readFiles(key: Buffer, count: number, read: (index: number
   }
   if (!found) return [];
   const files = filesSchema.parse(JSON.parse(found.toString("utf8")));
-  return files.map(({ path, data }): BackupFile => ({ path, content: Buffer.from(data, "base64").toString("utf8") }));
+  return files.map(({ path, data }) => ({ path, content: Buffer.from(data, "base64").toString("utf8") }));
 }

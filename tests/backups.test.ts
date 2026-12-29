@@ -350,15 +350,22 @@ describe("verifying a backup", () => {
   }
 
   test("compose files are read from the start of a backup", async () => {
-    const [path, content] = ["/srv/web/compose.yml", "services: {} # ž"];
-    const file = { path, data: Buffer.from(content).toString("base64") };
-    const zip = archive({ "sources.json": "[]", "compose.json": JSON.stringify([file]) });
+    const path = "/srv/web/compose.yml";
+    const compose = "services: {app: {image: 'app:1', environment: {PASSWORD: hunter2, ž: hunter2}}}";
+    const save = (path: string, text: string) => ({ path, data: Buffer.from(text).toString("base64") });
+    const saved = [save(path, compose), save("/srv/web/.env", "KEY=hunter2")];
+    const zip = archive({ "sources.json": "[]", "compose.json": JSON.stringify(saved) });
     const id = await upload(zip, { files: [path] });
     expect(list()[0]!.files).toEqual([path]);
     // The rest of the backup is not needed.
     objects.delete([...objects.keys()][1]!);
     const response = await backupRoutes.request(`/${id}/files`);
-    expect(await response.json()).toEqual({ files: [{ path, content }] });
+    const text = await response.text();
+    expect(text).not.toContain("hunter2");
+    const { files } = JSON.parse(text) as { files: { path: string; content: string | null }[] };
+    expect(files.map((file) => file.path)).toEqual([path, "/srv/web/.env"]);
+    expect(files[0]!.content).toContain("image: app:1");
+    expect(files[1]!.content).toBeNull();
     expect(response.headers.get("cache-control")).toBe("no-store");
     objects.set([...objects.keys()][0]!, randomBytes(100));
     expect((await backupRoutes.request(`/${id}/files`)).status).toBe(502);

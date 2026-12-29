@@ -32,7 +32,7 @@ DockerUC/
 │   │   ├── agents/                  Agent protocol, enrollment, WebSocket hub, release checks
 │   │   ├── registry/                Registry API client and sign-in
 │   │   ├── images/                  Reported images, scheduled checks, update alerts, container updates
-│   │   ├── backups/                 S3 storage, backup and restore jobs, verification, compose files
+│   │   ├── backups/                 S3 storage, backup and restore jobs, verification, compose files without secrets
 │   │   ├── notify/                  Channel config, providers, templates, delivery retries
 │   │   └── routes/                  REST API for the UI and public agent endpoints
 │   └── web/                         React UI
