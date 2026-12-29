@@ -53,6 +53,7 @@ function Facts({ backup, className }: { backup: Backup; className?: string }) {
     ["Problem", backup.error ?? backup.restoreError],
     ["Saved", backup.status !== "running" && listOf(saved)],
     ["Left out", listOf(backup.skipped)],
+    ["By script", backup.exclude.length > 0 && `Leaves out ${backup.exclude.join(", ")}`],
     ["Versions", listOf(backup.images.map(({ image }) => image))],
     ["Containers", backup.stop ? "Stopped during the backup" : "Kept running during the backup"],
     ["Verified", backup.chunks > 0 && verifiedText(backup)],

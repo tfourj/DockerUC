@@ -12,6 +12,7 @@ import { EventsPage } from "@/pages/EventsPage";
 import { ImagesPage } from "@/pages/ImagesPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { LogsPage } from "@/pages/LogsPage";
+import { ScriptsPage } from "@/pages/ScriptsPage";
 import { ServersPage } from "@/pages/ServersPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { SetupPage } from "@/pages/SetupPage";
@@ -54,6 +55,7 @@ export function App() {
         <Route path="servers" element={<ServersPage />} />
         <Route path="images" element={<ImagesPage />} />
         <Route path="backups" element={<BackupsPage />} />
+        <Route path="scripts" element={<ScriptsPage />} />
         <Route path="checks" element={<ChecksPage />} />
         <Route path="events" element={<EventsPage />} />
         <Route path="channels" element={<ChannelsPage />} />

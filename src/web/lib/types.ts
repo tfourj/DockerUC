@@ -163,6 +163,8 @@ export type Backup = {
   stop: boolean;
   sources: BackupSource[];
   skipped: string[];
+  /** Patterns of what scripts left out. */
+  exclude: string[];
   /** Paths of the compose files in it. */
   files: string[];
   images: BackupImage[];
@@ -188,6 +190,21 @@ export type BackupStorage = {
 };
 
 export type BackupsResponse = { backups: Backup[]; storage: BackupStorage | null };
+
+/** Steps that run around the updates or backups of a project. */
+export type ScriptItem = {
+  id: string;
+  serverId: string;
+  serverName: string;
+  project: string;
+  service: string;
+  projectName: string;
+  name: string;
+  enabled: boolean;
+  content: string;
+  lastRunAt: string | null;
+  lastError: string | null;
+};
 
 export type ScheduleSettings = Retention & {
   enabled: boolean;
