@@ -13,6 +13,7 @@ DockerUC/
 │   │   ├── backups.ts               Backup modes and types
 │   │   ├── names.ts                 Names shown for services, with those from Coolify
 │   │   ├── exclude.ts               Patterns for services a server leaves out
+│   │   ├── checks.ts                Reasons and failures of image check runs
 │   │   ├── events.ts                Event types, labels, severities, template variables
 │   │   ├── channels.ts              Notification channel types and their config fields
 │   │   ├── templates.ts             Template rendering and example events
@@ -38,7 +39,7 @@ DockerUC/
 │   └── web/                         React UI
 │       ├── components/              Layout, shared components, shadcn/ui primitives
 │       ├── lib/                     API client, auth client, types, formatting, theme
-│       └── pages/                   Dashboard, Servers, Images, Backups, Events, Channels, Logs, Settings, auth
+│       └── pages/                   Dashboard, Servers, Images, Checks, Backups, Events, Channels, Logs, Settings, auth
 ├── agent/                           Go agent with its image and its install and uninstall scripts
 │   ├── internal/core/               Pairing, encrypted connection, commands, updates, service file
 │   ├── internal/docker/             Docker API client, image inventory, container updates, backups, restore
