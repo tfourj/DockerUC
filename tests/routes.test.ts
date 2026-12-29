@@ -24,7 +24,8 @@ beforeEach(() => {
 
 describe("api", () => {
   test("every route needs a session", async () => {
-    const paths = ["/overview", "/servers", "/images", "/backups", "/registries", "/groups", "/events", "/channels", "/settings"];
+    const paths = ["/overview", "/servers", "/images", "/backups", "/registries", "/groups"];
+    paths.push("/checks", "/events", "/channels", "/settings");
     for (const path of paths) {
       expect((await apiRoutes.request(path)).status).toBe(401);
     }

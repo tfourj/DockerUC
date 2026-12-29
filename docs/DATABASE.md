@@ -72,6 +72,9 @@ is sent once.
 | `builds`                          | Builds the tag pointed at before, newest first        |
 | `checked_at`, `error`, `failures` | Last check                                            |
 
+**`check_runs`** one row per run of image checks: its `reason`, start and end, the number of `images` looked up, those
+`changed` in the registry, and the `failures` with their error. Kept as long as events.
+
 **`registries`** sign-ins for private registries, with *encrypted* `password_enc`.
 
 ## Backups

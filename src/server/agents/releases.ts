@@ -170,7 +170,7 @@ function handleAgentRelease(agent: AgentRow, release: NonNullable<LatestRelease>
 /** Looks up the image of agents that run as a container, so Images shows a new release without waiting. */
 function checkAgentImage() {
   const keys = usedImageKeys().filter((key) => key.startsWith(`${AGENT_IMAGE}:`));
-  if (keys.length) void checkImages(keys);
+  if (keys.length) void checkImages(keys, "release");
 }
 
 /** The image is published before its release, so it is only looked up for a new one, or when asked to with `now`. */

@@ -39,7 +39,7 @@ function recheck(host: string) {
     .map((row) => row.key);
   if (!keys.length) return;
   db.update(images).set({ failures: 0 }).where(eq(images.registry, host)).run();
-  void checkImages(keys);
+  void checkImages(keys, "settings");
 }
 
 const hostTaken = (host: string, exceptId?: string) => {

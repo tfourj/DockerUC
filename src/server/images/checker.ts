@@ -1,13 +1,15 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "../db/client";
-import { containers, images } from "../db/schema";
+import { checkRuns, containers, images } from "../db/schema";
 import { emitEvent } from "../events";
 import { createLogger } from "../logger";
 import { registryAuth } from "../registry/auth";
 import { RegistryClient, RegistryError } from "../registry/client";
 import { getSettings } from "../settings";
 import { imageVersion, newerTags, parseTag, stayedLongEnough, versionTagsFor } from "../../shared/images";
+import type { CheckFailure, CheckReason } from "../../shared/checks";
 import type { NewerTag, PastBuild } from "../../shared/images";
+import { compareNames } from "../../shared/sort";
 import { notifyDueUpdates } from "./notify";
 import { imageNeeds, type Need } from "./service-settings";
 import { runAutoUpdates } from "./updates";
@@ -166,10 +168,15 @@ function nameInstalled(row: ImageRow) {
   }
 }
 
-type FailedCheck = { key: string; error: string };
+type CheckResult = {
+  error?: string;
+  /** The failure that makes the image count as failing. */
+  alert?: boolean;
+  /** The registry has a build or version that was not known before. */
+  changed?: boolean;
+};
 
-/** Returns the failure if it is the one that makes the image count as failing. */
-async function checkImage(row: ImageRow, needs: Need[]): Promise<FailedCheck | null> {
+async function checkImage(row: ImageRow, needs: Need[]): Promise<CheckResult> {
   try {
     const remote = await lookUp(row, needs);
     db.update(images)
@@ -177,7 +184,9 @@ async function checkImage(row: ImageRow, needs: Need[]): Promise<FailedCheck | n
       .where(eq(images.key, row.key))
       .run();
     nameInstalled({ ...row, ...remote });
-    return null;
+    const known = new Set(row.newer.map(({ tag }) => tag));
+    const moved = remote.digest !== row.digest || remote.newer.some(({ tag }) => !known.has(tag));
+    return { changed: row.digest !== null && moved };
   } catch (error) {
     const message = reason(error);
     const failures = row.failures + 1;
@@ -186,12 +195,12 @@ async function checkImage(row: ImageRow, needs: Need[]): Promise<FailedCheck | n
       .set({ checkedAt: new Date(), error: message, failures })
       .where(eq(images.key, row.key))
       .run();
-    return failures === getSettings().failedChecksBeforeAlert ? { key: row.key, error: message } : null;
+    return { error: message, alert: failures === getSettings().failedChecksBeforeAlert };
   }
 }
 
 /** One notification for all images, since an unreachable registry fails for every image it has. */
-export function notifyFailed(failed: FailedCheck[]) {
+export function notifyFailed(failed: CheckFailure[]) {
   const [first] = failed;
   if (!first) return;
   const single = failed.length === 1;
@@ -219,26 +228,40 @@ let queue: Promise<void> = Promise.resolve();
 
 /**
  * Looks the images up in their registries. Updates found are notified a little later. Ignored images are left out.
- * With `onlyNew`, images that were checked before are not looked up again.
+ * With `onlyNew`, images that were checked before are not looked up again. The result is kept for the Checks page.
  */
-export function checkImages(keys: string[], opts: { onlyNew?: boolean } = {}): Promise<void> {
+export function checkImages(keys: string[], why: CheckReason, opts: { onlyNew?: boolean } = {}): Promise<void> {
   progress.total += keys.length;
   queue = queue
     .then(async () => {
       const pending = [...keys];
-      const failed: FailedCheck[] = [];
+      const startedAt = new Date();
+      const failures: CheckFailure[] = [];
+      const failed: CheckFailure[] = [];
+      let checked = 0;
+      let changed = 0;
       const worker = async () => {
         for (let key = pending.pop(); key !== undefined; key = pending.pop()) {
           // Read now: the settings may have changed while earlier images were looked up.
           const [row] = imageRows([key]);
           const needs = imageNeeds(key).get(key);
           const wanted = row && needs && !(opts.onlyNew && row.checkedAt);
-          const failure = wanted ? await checkImage(row, needs) : null;
-          if (failure) failed.push(failure);
+          if (wanted) {
+            const result = await checkImage(row, needs);
+            checked++;
+            if (result.changed) changed++;
+            if (result.error) failures.push({ key, error: result.error });
+            if (result.error && result.alert) failed.push({ key, error: result.error });
+          }
           progress.done++;
         }
       };
       await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+      if (checked) {
+        failures.sort((a, b) => compareNames(a.key, b.key));
+        const result = { images: checked, changed, failures };
+        db.insert(checkRuns).values({ reason: why, startedAt, finishedAt: new Date(), ...result }).run();
+      }
       notifyDueUpdates();
       notifyFailed(failed);
       runAutoUpdates();
@@ -257,7 +280,7 @@ export function changeSettings<T>(change: () => T): T {
   const isNew = (key: string) => (need: Need) =>
     !before.get(key)?.some(({ policy, prereleases }) => policy === need.policy && prereleases === need.prereleases);
   const keys = [...imageNeeds()].filter(([key, needs]) => needs.some(isNew(key))).map(([key]) => key);
-  if (keys.length) void checkImages(keys);
+  if (keys.length) void checkImages(keys, "settings");
   return result;
 }
 
@@ -272,7 +295,7 @@ export function queueImageChecks(keys: string[], opts: { onlyNew: true }) {
     queueTimer = null;
     const batch = [...queued];
     queued.clear();
-    void checkImages(batch, opts);
+    void checkImages(batch, "image", opts);
   }, QUEUE_DELAY_MS);
 }
 
@@ -308,7 +331,8 @@ export function dueRetries(
     .map((row) => row.key);
 }
 
-const checkedImages = () => imageRows([...imageNeeds().keys()]);
+/** Images that are looked up, which are those that at least one service does not ignore. */
+export const checkedImages = () => imageRows([...imageNeeds().keys()]);
 
 function tick() {
   runAutoUpdates();
@@ -316,11 +340,9 @@ function tick() {
   notifyDueUpdates();
   const rows = checkedImages();
   const { imageCheckMinutes, failedChecksBeforeAlert } = getSettings();
-  const due = new Set([
-    ...dueImages(rows, imageCheckMinutes * 60_000),
-    ...dueRetries(rows, failedChecksBeforeAlert),
-  ]);
-  if (due.size) void checkImages([...due]);
+  const due = dueImages(rows, imageCheckMinutes * 60_000);
+  const all = new Set([...due, ...dueRetries(rows, failedChecksBeforeAlert)]);
+  if (all.size) void checkImages([...all], due.length ? "schedule" : "retry");
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;

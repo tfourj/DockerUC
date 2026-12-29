@@ -32,7 +32,7 @@ const digest = spyOn(RegistryClient.prototype, "digest").mockRejectedValue(new E
 afterAll(() => digest.mockRestore());
 
 beforeEach(async () => {
-  await checkImages([]);
+  await checkImages([], "manual");
   db.delete(settingsGroups).run();
   db.delete(images).run();
   db.delete(servers).run();
@@ -70,10 +70,10 @@ describe("settings of the same image on two servers", () => {
   test("a setting that needs other versions has the image looked up again", async () => {
     const row = () => db.select().from(images).where(eq(images.key, KEY)).get()!;
     await change(nginx(nas).id, { minAgeMinutes: 5 });
-    await checkImages([]);
+    await checkImages([], "manual");
     expect(row().failures).toBe(0);
     await change(nginx(nas).id, { prereleases: true });
-    await checkImages([]);
+    await checkImages([], "manual");
     expect(row().failures).toBe(1);
   });
 });

@@ -24,7 +24,7 @@ imageRoutes.post("/check", async (c) => {
   const used = usedImageKeys(body.serverId);
   const keys = body.key ? used.filter((key) => key === body.key) : used;
   if (!keys.length) return c.json({ error: "no images to check" }, 404);
-  void checkImages(keys);
+  void checkImages(keys, "manual");
   return c.json({ check: checkProgress() });
 });
 

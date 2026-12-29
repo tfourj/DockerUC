@@ -46,7 +46,7 @@ afterEach(async () => {
   // Other tests expect no release.
   version = "";
   await checkForAgentUpdates();
-  await checkImages([]);
+  await checkImages([], "manual");
   digest.mockRestore();
   globalThis.fetch = realFetch;
 });
@@ -58,7 +58,7 @@ const checkedAt = (key: string) => db.select().from(images).where(eq(images.key,
 
 /** Whether the image was looked up since the last call. */
 async function looked(key: string) {
-  await checkImages([]);
+  await checkImages([], "manual");
   const looked = checkedAt(key) > 0;
   reset();
   return looked;
@@ -74,7 +74,7 @@ test("the agent image is checked with a new agent release, or when asked", async
   await checkForAgentUpdates();
   expect(await looked(KEY)).toBe(true);
   await checkForAgentUpdates({ now: true });
-  await checkImages([]);
+  await checkImages([], "manual");
   expect(checkedAt(OTHER)).toBe(0);
   expect(await looked(KEY)).toBe(true);
 });

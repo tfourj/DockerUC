@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type { BackupImage, BackupMode, BackupSource, BackupStatus, VerifyResult } from "../../shared/backups";
+import type { CheckFailure, CheckReason } from "../../shared/checks";
 import type { NewerTag, PastBuild, TagPolicy } from "../../shared/images";
 
 const now = sql`(unixepoch() * 1000)`;
@@ -342,6 +343,22 @@ export const images = sqliteTable("images", {
   error: text(),
   failures: integer().notNull().default(0),
 });
+
+/** Result of looking up images together. */
+export const checkRuns = sqliteTable(
+  "check_runs",
+  {
+    id: integer().primaryKey({ autoIncrement: true }),
+    reason: text().$type<CheckReason>().notNull(),
+    startedAt: ts().notNull(),
+    finishedAt: ts().notNull(),
+    /** Images looked up, and those with a new build or version. */
+    images: integer().notNull(),
+    changed: integer().notNull(),
+    failures: text({ mode: "json" }).$type<CheckFailure[]>().notNull().default([]),
+  },
+  (t) => [index("check_runs_finished_idx").on(t.finishedAt)],
+);
 
 /** Sign-in for private registries. */
 export const registries = sqliteTable("registries", {
