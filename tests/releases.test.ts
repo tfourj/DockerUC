@@ -3,9 +3,10 @@ import { eq } from "drizzle-orm";
 import { AGENT_IMAGE, running, SERVER_IMAGE } from "../src/server/agents/compatibility";
 import { checkAgentUpdateNow, checkForAgentUpdates } from "../src/server/agents/releases";
 import { db } from "../src/server/db/client";
-import { agents, commands, containers, images, servers } from "../src/server/db/schema";
+import { agents, commands, containers, events, images, servers } from "../src/server/db/schema";
 import { runAutoUpdates, startUpdate } from "../src/server/images/updates";
 import { serviceRows } from "../src/server/images/view";
+import { flushGroups } from "../src/server/event-groups";
 import { checkImages } from "../src/server/images/checker";
 import { saveInventory } from "../src/server/images/inventory";
 import { createEnrollmentToken } from "../src/server/agents/enroll";
@@ -60,6 +61,9 @@ afterEach(async () => {
   running.version = null;
   await checkForAgentUpdates();
   await checkImages([], "manual");
+  // Agent events wait to be grouped, and would end up in those of other tests.
+  flushGroups();
+  db.delete(events).run();
   digest.mockRestore();
   globalThis.fetch = realFetch;
 });
