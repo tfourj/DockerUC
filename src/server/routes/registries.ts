@@ -5,10 +5,11 @@ import { db } from "../db/client";
 import { images, registries } from "../db/schema";
 import { checkImages } from "../images/checker";
 import { imageRows, usedImageKeys } from "../images/view";
+import { RegistryClient } from "../registry/client";
 import { box } from "../secrets";
 import { isRegistryHost, normalizeRegistry } from "../../shared/images";
 import { compareNames } from "../../shared/sort";
-import { parseBody } from "./util";
+import { errorMessage, parseBody } from "./util";
 
 export const registryRoutes = new Hono();
 
@@ -60,6 +61,24 @@ registryRoutes.post("/", async (c) => {
   const row = db.insert(registries).values({ ...values, passwordEnc }).returning().get();
   recheck(row.host);
   return c.json({ registry: serialize(row) }, 201);
+});
+
+/** Tries a sign-in without saving it. With `id`, an empty password stands for the saved one. */
+registryRoutes.post("/test", async (c) => {
+  const body = await parseBody(c, input.extend({ id: z.string().max(64).optional() }));
+  if (body instanceof Response) return body;
+  const { id, host, username, insecure } = body;
+  const saved = id ? db.select().from(registries).where(eq(registries.id, id)).get() : undefined;
+  // A saved password is never sent to another host.
+  const kept = saved?.host === host && saved.passwordEnc ? box.decrypt(saved.passwordEnc) : null;
+  const password = body.password || kept;
+  if (!password) return c.json({ error: "enter a password or access token" }, 400);
+  try {
+    const signedIn = await new RegistryClient(() => ({ username, password, insecure })).signIn(host);
+    return c.json({ signedIn });
+  } catch (error) {
+    return c.json({ error: `Sign-in failed: ${errorMessage(error)}` }, 422);
+  }
 });
 
 registryRoutes.put("/:id", async (c) => {

@@ -42,6 +42,35 @@ describe("api", () => {
     expect(((await (await serverRoutes.request("/")).json()) as { servers: unknown[] }).servers).toEqual([]);
   });
 
+  test("a registry sign-in can be tried with the saved password, but only for its host", async () => {
+    const wanted = `Basic ${btoa("me:pass")}`;
+    const headers = { "WWW-Authenticate": 'Basic realm="test"' };
+    const fetch = (request: Request) =>
+      request.headers.get("authorization") === wanted ? new Response() : new Response(null, { status: 401, headers });
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch });
+    try {
+      const body = { host: `127.0.0.1:${server.port}`, username: "me", insecure: true };
+      const attempt = async (change: object) => {
+        const response = await registryRoutes.request("/test", json("POST", { ...body, ...change }));
+        return { status: response.status, body: await response.json() };
+      };
+      expect(await attempt({ password: "pass" })).toEqual({ status: 200, body: { signedIn: true } });
+      expect(await attempt({ password: "no" })).toMatchObject({
+        status: 422,
+        body: { error: "Sign-in failed: wrong username or password" },
+      });
+      expect(await attempt({})).toMatchObject({ status: 400 });
+      // Nothing was saved by trying.
+      expect(db.select().from(registries).all()).toEqual([]);
+      const created = await registryRoutes.request("/", json("POST", { ...body, password: "pass" }));
+      const { registry } = (await created.json()) as { registry: { id: string } };
+      expect(await attempt({ id: registry.id })).toMatchObject({ status: 200 });
+      expect(await attempt({ id: registry.id, host: "other.test" })).toMatchObject({ status: 400 });
+    } finally {
+      server.stop(true);
+    }
+  });
+
   test("registry passwords are kept but never returned, and dropped for another host", async () => {
     const body = { host: "https://GHCR.io/", username: "me", password: "pass" };
     const created = await registryRoutes.request("/", json("POST", body));

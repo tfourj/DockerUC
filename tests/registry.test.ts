@@ -29,6 +29,29 @@ describe("registry client", () => {
     expect(parseChallenge(null)).toBeNull();
   });
 
+  test("a sign-in works only when the registry accepts it", async () => {
+    const basic = `Basic ${btoa("me:pass")}`;
+    const handler: Handler = ({ url, authorization }) => {
+      if (url.startsWith("https://ghcr.io/token")) {
+        return authorization === basic ? Response.json({ token: "t1" }) : new Response(null, { status: 403 });
+      }
+      return authorization === "Bearer t1" ? new Response() : challenge("https://ghcr.io/token");
+    };
+    const { client, calls } = setup(handler, { "ghcr.io": signIn });
+    expect(await client.signIn("ghcr.io")).toBe(true);
+    expect(calls.map(({ url }) => url)).toEqual([
+      "https://ghcr.io/v2/",
+      "https://ghcr.io/token?service=ghcr.io",
+      "https://ghcr.io/v2/",
+    ]);
+    const wrong = setup(handler, { "ghcr.io": { ...signIn, password: "no" } }).client;
+    expect(wrong.signIn("ghcr.io")).rejects.toThrow("wrong username or password");
+    const refused = setup(() => new Response(null, { status: 401, headers: { "www-authenticate": "Basic" } }));
+    expect(refused.client.signIn("ghcr.io")).rejects.toThrow("not supported");
+    expect(await setup(() => new Response()).client.signIn("ghcr.io")).toBe(false);
+    expect(setup(() => new Response(null, { status: 404 })).client.signIn("ghcr.io")).rejects.toThrow("HTTP 404");
+  });
+
   test("gets a pull token once and sends the saved sign-in only for it", async () => {
     const handler: Handler = ({ url, authorization }) => {
       if (url.startsWith("https://ghcr.io/token")) return Response.json({ token: "t1" });

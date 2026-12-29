@@ -103,10 +103,10 @@ export class RegistryClient {
     return `Basic ${Buffer.from(`${auth.username ?? ""}:${auth.password}`).toString("base64")}`;
   }
 
-  /** Answers a 401 challenge with a token for pulling this repository, or with the saved sign-in. */
-  private async authorize(repo: Repo, challengeHeader: string | null): Promise<string | null> {
+  /** Answers a 401 challenge with a token for pulling a repository, or with the saved sign-in. */
+  private async authorize(registry: string, challengeHeader: string | null, repository?: string) {
     const challenge = parseChallenge(challengeHeader);
-    const basic = this.basicAuth(repo.registry);
+    const basic = this.basicAuth(registry);
     if (challenge?.scheme === "basic") return basic;
     if (challenge?.scheme !== "bearer" || !challenge.params.realm) return null;
     let url: URL;
@@ -115,15 +115,15 @@ export class RegistryClient {
     } catch {
       throw new RegistryError("registry sent an invalid token address");
     }
-    const insecure = this.authFor(repo.registry)?.insecure ?? false;
+    const insecure = this.authFor(registry)?.insecure ?? false;
     if (url.protocol !== "https:" && !(insecure && url.protocol === "http:")) {
       throw new RegistryError("registry asked for a sign-in over plain HTTP");
     }
     if (challenge.params.service) url.searchParams.set("service", challenge.params.service);
-    url.searchParams.set("scope", `repository:${repo.repository}:pull`);
+    if (repository) url.searchParams.set("scope", `repository:${repository}:pull`);
     // Never follow a redirect with the saved password.
     const res = await this.fetch(url.href, { redirect: "manual", headers: basic ? { Authorization: basic } : {} });
-    if (!res.ok) throw statusError(res.status, repo.repository);
+    if (!res.ok) throw statusError(res.status, repository ?? registry);
     const body = await readJson<{ token?: string; access_token?: string }>(res);
     const token = body.token ?? body.access_token;
     return token ? `Bearer ${token}` : null;
@@ -144,7 +144,7 @@ export class RegistryClient {
     const cached = this.tokens.get(key);
     let res = await send(cached && cached.expiresAt > Date.now() ? cached.header : null);
     if (res.status === 401) {
-      const header = await this.authorize(repo, res.headers.get("www-authenticate"));
+      const header = await this.authorize(repo.registry, res.headers.get("www-authenticate"), repo.repository);
       if (header) {
         this.tokens.set(key, { header, expiresAt: Date.now() + TOKEN_TTL_MS });
         res = await send(header);
@@ -160,6 +160,30 @@ export class RegistryClient {
       res = await this.fetch(next.href, { redirect: "manual", headers: init.accept ? { Accept: init.accept } : {} });
     }
     return res;
+  }
+
+  /**
+   * Signs in like `docker login` does, and throws when the registry refuses. False when it does not ask for a
+   * sign-in, so that nothing is known about the password.
+   */
+  async signIn(registry: string): Promise<boolean> {
+    const url = `${this.baseUrl(registry)}/v2/`;
+    const get = (headers: Record<string, string>) => this.fetch(url, { redirect: "manual", headers });
+    const first = await get({});
+    if (first.ok) return false;
+    if (first.status !== 401) throw new RegistryError(`${registry} returned HTTP ${first.status}`, first.status);
+    try {
+      const authorization = await this.authorize(registry, first.headers.get("www-authenticate"));
+      if (!authorization) throw new RegistryError(`${registry} asks for a sign-in that is not supported`);
+      const res = await get({ Authorization: authorization });
+      if (!res.ok) throw statusError(res.status, registry);
+      return true;
+    } catch (error) {
+      const status = error instanceof RegistryError ? error.status : 0;
+      if (status === 401 || status === 403) throw new RegistryError("wrong username or password", status);
+      if (status === 429) throw new RegistryError(`${registry} allows no more attempts for now`, status);
+      throw error;
+    }
   }
 
   private repoUrl(repo: Repo, path: string): string {
