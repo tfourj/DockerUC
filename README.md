@@ -74,6 +74,7 @@ Bun, Hono, SQLite (Drizzle), Better Auth, React, Tailwind CSS, Go (agent)
 5. Add your machines in **Servers** and install the agent on each one.
 
 See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for all options and [docs/BUILD.md](docs/BUILD.md) to build from source.
+[SECURITY.md](SECURITY.md) explains how DockerUC is secured and how to report a vulnerability.
 
 ## Notification providers
 

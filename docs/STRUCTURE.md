@@ -4,6 +4,7 @@
 DockerUC/
 ├── Dockerfile, docker/              Single-container image, entrypoint that drops root
 ├── docker-compose.yml               Compose file for the published image (-local builds from source)
+├── SECURITY.md                      Protection, attack vectors, limits, reporting vulnerabilities
 ├── drizzle/                         SQL migrations, applied on startup
 ├── drizzle.config.ts                drizzle-kit config (bun run db:generate)
 ├── vite.config.ts, components.json  Web UI build, shadcn/ui config
