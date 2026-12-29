@@ -82,7 +82,7 @@ DockerUC is reachable from outside.
 ## Images
 
 DockerUC asks the registries itself, every 6 hours by default, so the servers need no registry access for checks.
-Images used by several servers are checked once.
+Images used by several servers are checked once. **Images** shows when that was and when the next check starts.
 
 **Images** shows a box for each server, which opens its services, those with an update first. A search or status
 looks through all servers.

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "../src/server/db/client";
 import { containers, events, images, servers, serviceUpdates } from "../src/server/db/schema";
-import { dueImages, dueRetries, lookUp, notifyFailed } from "../src/server/images/checker";
+import { dueImages, dueRetries, lookUp, nextCheck, notifyFailed } from "../src/server/images/checker";
 import { flushGroups } from "../src/server/event-groups";
 import { saveInventory } from "../src/server/images/inventory";
 import { notifyDueUpdates, notifyUpdates, UPDATES_MAX_MS, UPDATES_QUIET_MS } from "../src/server/images/notify";
@@ -360,6 +360,9 @@ describe("image checks", () => {
     ];
     expect(dueImages(rows, 60 * 60_000, 1_000_000_000)).toEqual(["a", "b"]);
     expect(dueImages(rows.slice(1), 60 * 60_000, 1_000_000_000)).toEqual([]);
+    // The oldest check decides when the next one starts.
+    expect(nextCheck(rows, 60 * 60_000)).toEqual(new Date(rows[0]!.checkedAt.getTime() + 60 * 60_000));
+    expect(nextCheck([], 60 * 60_000)).toBeNull();
   });
 
   test("a failed check is repeated soon, until it counts as failing", () => {

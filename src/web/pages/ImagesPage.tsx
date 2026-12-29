@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
+import { formatDateTime, timeAgo } from "@/lib/format";
 import { changedSettings, STATUS_LABELS } from "@/lib/images";
 import { useAction } from "@/lib/mutations";
 import type { ImageItem, ImagesResponse } from "@/lib/types";
@@ -48,6 +49,20 @@ function byServer(images: ImageItem[]): ServerImages[] {
 }
 
 const countOf = (images: ImageItem[], status: ImageStatus) => images.filter((i) => i.status === status).length;
+
+/** When images were last checked. Goes by the oldest check, as one image can be checked on its own. */
+function CheckTimes({ images, next }: { images: ImageItem[]; next: string | null }) {
+  const times = images.flatMap((image) => (image.checkedAt && !image.ignored ? [Date.parse(image.checkedAt)] : []));
+  if (!times.length) return null;
+  const last = Math.min(...times);
+  const soon = next && Date.parse(next) < Date.now() + 60_000;
+  return (
+    <span className="text-muted-foreground text-sm">
+      <span title={formatDateTime(last)}>Last check {timeAgo(last)}</span>
+      {next && <span title={formatDateTime(next)}>, next {soon ? "soon" : timeAgo(next)}</span>}
+    </span>
+  );
+}
 
 /** A server with its numbers, which opens its services. */
 function ServerBox({ server }: { server: ServerImages }) {
@@ -205,9 +220,12 @@ function ImagesView({ serverId }: { serverId: string | null }) {
             ))}
           </SelectContent>
         </Select>
-        <span className="text-muted-foreground ml-auto text-sm">
-          {shown.length} {shown.length === 1 ? "service" : "services"}
-        </span>
+        <div className="ml-auto flex flex-wrap justify-end gap-x-4">
+          <CheckTimes images={images} next={serverId ? null : data.nextCheckAt} />
+          <span className="text-muted-foreground text-sm">
+            {shown.length} {shown.length === 1 ? "service" : "services"}
+          </span>
+        </div>
       </div>
 
       {shown.length === 0 && <EmptyState icon={Boxes} title="No images match" />}

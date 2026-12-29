@@ -221,6 +221,14 @@ export function dueImages(rows: Pick<ImageRow, "key" | "checkedAt">[], intervalM
   return rows.filter((row) => age(row) >= intervalMs / 2).map((row) => row.key);
 }
 
+/** When all images are looked up again. Null without images to check. */
+export function nextCheck(rows: Pick<ImageRow, "checkedAt">[], intervalMs: number): Date | null {
+  if (!rows.length) return null;
+  return new Date(Math.min(...rows.map((row) => (row.checkedAt ? row.checkedAt.getTime() + intervalMs : Date.now()))));
+}
+
+export const nextImageCheck = () => nextCheck(checkedImages(), getSettings().imageCheckMinutes * 60_000);
+
 /** Images whose last check failed and that are tried again ahead of schedule. */
 export function dueRetries(
   rows: Pick<ImageRow, "key" | "checkedAt" | "failures">[],
@@ -235,11 +243,13 @@ export function dueRetries(
     .map((row) => row.key);
 }
 
+const checkedImages = () => imageRows(usedImageKeys()).filter((row) => !row.ignored);
+
 function tick() {
   runAutoUpdates();
   if (checkProgress().running) return;
   notifyDueUpdates();
-  const rows = imageRows(usedImageKeys()).filter((row) => !row.ignored);
+  const rows = checkedImages();
   const { imageCheckMinutes, failedChecksBeforeAlert } = getSettings();
   const due = new Set([
     ...dueImages(rows, imageCheckMinutes * 60_000),

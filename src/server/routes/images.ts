@@ -4,7 +4,7 @@ import { z } from "zod";
 import { agentHub } from "../agents/hub";
 import { db } from "../db/client";
 import { images } from "../db/schema";
-import { checkImages, checkProgress, tagDigest } from "../images/checker";
+import { checkImages, checkProgress, nextImageCheck, tagDigest } from "../images/checker";
 import { saveServiceUpdate, startUpdate } from "../images/updates";
 import { imageRows, listImages, serviceRows, usedImageKeys } from "../images/view";
 import { BACKUP_MODES } from "../../shared/backups";
@@ -13,7 +13,7 @@ import { errorMessage, parseBody } from "./util";
 
 export const imageRoutes = new Hono();
 
-imageRoutes.get("/", (c) => c.json({ images: listImages(), check: checkProgress() }));
+imageRoutes.get("/", (c) => c.json({ images: listImages(), check: checkProgress(), nextCheckAt: nextImageCheck() }));
 
 /** Skipped updates kept per image. Older ones are outdated. */
 const MAX_SKIPPED = 20;

@@ -122,7 +122,12 @@ export type ImageItem = {
 
 export type CheckProgress = { running: boolean; total: number; done: number };
 
-export type ImagesResponse = { images: ImageItem[]; check: CheckProgress };
+export type ImagesResponse = {
+  images: ImageItem[];
+  check: CheckProgress;
+  /** When all images are checked again. */
+  nextCheckAt: string | null;
+};
 
 export type Backup = {
   id: string;
