@@ -13,6 +13,7 @@ import { serverTimeZone } from "../settings";
 import { abandonRun, activeRun, beginRun, finishRun, releaseRun } from "../scripts/runner";
 import { runBefore, selectedFiles, strandedRuns, type SelectedFiles } from "../scripts/runner";
 import type { BackupImage, BackupKind, BackupSource } from "../../shared/backups";
+import { isInside } from "../../shared/scripts";
 import { keptBackups } from "./retention";
 import { getStorage, storageClient } from "./storage";
 
@@ -134,7 +135,7 @@ export function startBackup(scope: BackupScope, options: BackupOptions): string 
 function refusedFiles({ include, exclude }: SelectedFiles, allowed: string[] | null): string | null {
   if (!include.length && !exclude.length) return null;
   if (!allowed) return "a script selects files, which needs a newer agent";
-  const missing = include.find((path) => !allowed.some((dir) => path === dir || path.startsWith(`${dir}/`)));
+  const missing = include.find((path) => !allowed.some((folder) => isInside(path, folder)));
   return missing ? `a script adds ${missing}, which was not allowed on this server` : null;
 }
 

@@ -45,11 +45,12 @@ scriptRoutes.get("/", (c) => {
   return c.json({ scripts: list });
 });
 
-/** What a language model has to know about a project to write a script for it. Values of variables are not part of it. */
+/** What a language model has to know about a project to write a script for it. Environment values are left out. */
 scriptRoutes.get("/context", (c) => {
   const { serverId = "", project = "", service = "" } = c.req.query();
   const server = findServer(serverId);
   if (!server) return c.json({ error: "not found" }, 404);
+  const agent = db.select().from(agents).where(eq(agents.serverId, serverId)).get();
   const rows = db.select().from(containers).where(eq(containers.serverId, serverId)).all();
   const saved = and(eq(backups.serverId, serverId), eq(backups.project, project), eq(backups.status, "done"));
   const last = db
@@ -67,7 +68,9 @@ scriptRoutes.get("/context", (c) => {
       .sort((a, b) => compareNames(a.project, b.project) || compareNames(a.service, b.service)),
     sources: [...(last?.sources.map(({ kind, name }) => `${kind} ${name}`) ?? []), ...(last?.skipped ?? [])],
     files: last?.files ?? [],
-    allowed: db.select().from(agents).where(eq(agents.serverId, serverId)).get()?.backupPaths ?? [],
+    allowed: agent?.backupPaths ?? null,
+    agentMode: agent?.mode ?? null,
+    canControl: agent?.canControl ?? false,
   };
   return c.json(context);
 });

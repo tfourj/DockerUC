@@ -81,7 +81,7 @@ type Issue = z.core.$ZodIssue;
 function problemsOf(issue: Issue, parents: PropertyKey[] = []): string[] {
   const at = [...parents, ...issue.path];
   if (issue.code === "invalid_union") {
-    const meant = issue.errors.find((errors) => errors.length && errors.every(({ code }) => code !== "unrecognized_keys"));
+    const meant = issue.errors.find((errors) => errors.every(({ code }) => code !== "unrecognized_keys"));
     const known = issue.path.length > 0 && meant?.every((inner) => inner.path.length > 0 && !isMissing(inner));
     if (known) return meant!.flatMap((inner) => problemsOf(inner, at));
   }
@@ -90,8 +90,10 @@ function problemsOf(issue: Issue, parents: PropertyKey[] = []): string[] {
 
 const isMissing = (issue: Issue) => issue.code === "invalid_type" && issue.message.endsWith("received undefined");
 
+type Parsed = { script: Script; error?: undefined } | { script?: undefined; error: string };
+
 /** Reads a script. The error names the place that is wrong. */
-export function parseScript(text: string): { script: Script; error?: undefined } | { script?: undefined; error: string } {
+export function parseScript(text: string): Parsed {
   let json: unknown;
   try {
     json = JSON.parse(withoutFence(text));
@@ -190,8 +192,8 @@ Fields:
 - "include" (only with "backup"): full paths of folders on the server to save too. Single files are not possible, use
   their folder. The owner has to allow these folders on the server first.
 - "exclude" (only with "backup"): files, folders and whole volumes to leave out. A pattern without "/" matches a name
-  anywhere, like "*.log", "cache" or "web_data". A pattern with "/" starts with the volume name or the full path of the mounted
-  folder, like "web_data/tmp" or "/srv/web/data/thumbs". "*" matches anything except "/". A restore replaces the
+  anywhere, like "*.log", "cache" or "web_data". A pattern with "/" starts with the volume name or the full path of
+  the mounted folder, like "web_data/tmp" or "/srv/web/data/thumbs". "*" matches anything except "/". A restore replaces the
   content of saved volumes and folders, so files left out of them are gone after it.
 
 Steps are objects with exactly one field and run one after another, at most ${MAX_STEPS} in each list:
@@ -240,9 +242,43 @@ export type PromptContext = {
   /** What the last backup of the project held. */
   sources: string[];
   files: string[];
-  /** Folders outside of volumes that "include" may name. */
-  allowed: string[];
+  /** Folders that "include" may name. Null when the agent is too old for that. */
+  allowed: string[] | null;
+  /** How the agent was installed, which decides where folders are allowed. */
+  agentMode: "binary" | "docker" | null;
+  canControl: boolean;
 };
+
+export const isInside = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);
+
+/** What would fail with the server as it is now. Scripts can still be saved, since services come and go. */
+export function scriptWarnings(script: Script, context: PromptContext): string[] {
+  const { services, scope, allowed, agentMode, canControl } = context;
+  const warnings: string[] = [];
+  const targets = targetsOf(script);
+  for (const target of targets) {
+    const found = target.startsWith("@") || resolveTarget(target, services, scope).length > 0;
+    if (!found) warnings.push(`${target} does not exist on this server`);
+    if (target === "@self" && script.on === "backup") warnings.push("@self means nothing in a backup");
+  }
+  for (const service of (script.on === "update" && script.services) || []) {
+    if (!resolveTarget(service, services, scope).length) warnings.push(`${service} is not a service of this project`);
+  }
+  if (targets.length && !canControl) {
+    warnings.push("Allow container updates on this server first, which also allows to stop and start");
+  }
+  if (script.on === "backup" && script.include.length + script.exclude.length) {
+    const missing = script.include.filter((path) => !allowed?.some((folder) => isInside(path, folder)));
+    const folders = [...(allowed ?? []), ...missing];
+    if (!allowed) warnings.push("Choosing files needs a newer agent on this server");
+    else if (missing.length && agentMode === "docker") {
+      warnings.push(`Set DOCKERUC_BACKUP_PATHS: "${folders.join(",")}" in the agent's compose file first`);
+    } else if (missing.length) {
+      warnings.push(`Run on the server first: dockeruc-agent allow-backup-paths ${folders.join(" ")}`);
+    }
+  }
+  return warnings;
+}
 
 /** Asks a language model for a script, with everything it has to know. */
 export function scriptPrompt(context: PromptContext, instructions: string, current?: string): string {
@@ -266,11 +302,11 @@ export function scriptPrompt(context: PromptContext, instructions: string, curre
       ...section("Services of the project", own.map(line)),
       ...section("Volumes and folders in its last backup", sources.map((source) => `- ${source}`)),
       ...section("Compose files", files.map((file) => `- ${file}`)),
-      ...section('Folders that "include" can use, with everything in them', allowed.map((path) => `- ${path}`)),
+      ...section('Folders that "include" can use, with everything in them', (allowed ?? []).map((path) => `- ${path}`)),
       ...section("Other containers on the server, as targets", others.map(line)),
     ].join("\n\n"),
     ...(current?.trim() ? [`# Current script to change\n\n${current.trim()}`] : []),
-    "# Answer\n\nAnswer with only the JSON object in one code block. Use only names from the lists above. If the format " +
-      "cannot do what is asked, say so instead of writing a script that does something else.",
+    "# Answer\n\nAnswer with only the JSON object in one code block. Use only names from the lists above. If the " +
+      "format cannot do what is asked, say so instead of writing a script that does something else.",
   ].join("\n\n");
 }

@@ -9,7 +9,8 @@ import { saveInventory } from "../src/server/images/inventory";
 import { checkUpdateScripts, startUpdate } from "../src/server/images/updates";
 import { listImages, serviceRows } from "../src/server/images/view";
 import { scriptRoutes } from "../src/server/routes/scripts";
-import { describeScript, parseScript, resolveTarget, SCRIPT_REFERENCE, scriptPrompt } from "../src/shared/scripts";
+import { describeScript, parseScript, resolveTarget, SCRIPT_REFERENCE } from "../src/shared/scripts";
+import { scriptPrompt, scriptWarnings } from "../src/shared/scripts";
 import type { PromptContext } from "../src/shared/scripts";
 import { FakeAgent, info } from "./fake-agent";
 
@@ -161,7 +162,8 @@ describe("updates", () => {
     add({ on: "update", ...steps }, "", "proxy");
     add({ on: "backup", ...steps });
     add({ on: "update", ...steps });
-    db.update(scripts).set({ enabled: false }).where(eq(scripts.content, JSON.stringify({ on: "update", ...steps }))).run();
+    const last = eq(scripts.content, JSON.stringify({ on: "update", ...steps }));
+    db.update(scripts).set({ enabled: false }).where(last).run();
     startUpdate(row("db"));
     await step("update-container web db");
     expect(agent.frames).toHaveLength(0);
@@ -228,7 +230,10 @@ describe("backups", () => {
     checkBackups(Date.now() + 3 * 3600_000);
     expect(db.select().from(backups).get()!.status).toBe("running");
     await step("control-container stop web app", { error: "timeout" });
-    expect(db.select().from(backups).get()).toMatchObject({ status: "failed", error: expect.stringContaining("timeout") });
+    expect(db.select().from(backups).get()).toMatchObject({
+      status: "failed",
+      error: expect.stringContaining("timeout"),
+    });
   });
 });
 
@@ -251,11 +256,35 @@ describe("format", () => {
     expect(parseScript('Here it is:\n```json\n{"on":"update"}\n```').error).toBeUndefined();
     expect(errorOf({ on: "update", after: [{ run: "rm -rf /" }] })).toContain("after.0: Each step is one of");
     expect(errorOf({ on: "update", after: [{ stop: "a", start: "b" }] })).toContain("after.0");
-    expect(errorOf({ on: "update", after: [{ notify: "{secret}" }] })).toBe("after.0.notify: {secret} is not a variable");
+    const notify = { on: "update", after: [{ notify: "{secret}" }] };
+    expect(errorOf(notify)).toBe("after.0.notify: {secret} is not a variable");
     expect(errorOf({ on: "update", after: [{ wait: 9999 }] })).toContain("after.0.wait: ");
     expect(errorOf({ on: "update", include: ["/srv"] })).toContain("include");
     expect(errorOf({ on: "backup", include: ["srv"] })).toContain("full path");
     expect(errorOf({ on: "backup", include: ["/srv/../etc"] })).toContain("full path");
+  });
+
+  test("names that do not exist and missing permissions are pointed out", () => {
+    const context: PromptContext = {
+      server: "nas",
+      scope: { project: "web", service: "" },
+      services: services().map((service) => ({ ...service, image: "a", state: "running" })),
+      sources: [],
+      files: [],
+      allowed: ["/srv/a"],
+      agentMode: "binary",
+      canControl: true,
+    };
+    const warnings = (script: object, change: Partial<PromptContext> = {}) =>
+      scriptWarnings(parseScript(JSON.stringify(script)).script!, { ...context, ...change });
+    const update = { on: "update", services: ["db"], after: [{ restart: "app" }, { stop: "mail/@all" }] };
+    expect(warnings(update)).toEqual([]);
+    expect(warnings(update, { canControl: false })).toHaveLength(1);
+    expect(warnings({ on: "update", services: ["dbx"], after: [{ stop: "gone" }] })).toHaveLength(2);
+    const backup = { on: "backup", include: ["/srv/a/b", "/opt/c"] };
+    expect(warnings(backup)).toEqual(["Run on the server first: dockeruc-agent allow-backup-paths /srv/a /opt/c"]);
+    expect(warnings(backup, { agentMode: "docker" })[0]).toContain('DOCKERUC_BACKUP_PATHS: "/srv/a,/opt/c"');
+    expect(warnings(backup, { allowed: null })[0]).toContain("newer agent");
   });
 
   test("targets", () => {
@@ -293,7 +322,8 @@ describe("api", () => {
   test("the prompt names everything a script can use", async () => {
     const response = await scriptRoutes.request(`/context?serverId=${serverId}&project=web`);
     const prompt = scriptPrompt((await response.json()) as PromptContext, "Restart the app");
-    for (const text of ["Restart the app", "- db (image db:1, running)", "- mail/app", "- /proxy", "- /srv", "{error}"]) {
+    const parts = ["Restart the app", "- db (image db:1, running)", "- mail/app", "- /proxy", "- /srv", "{error}"];
+    for (const text of parts) {
       expect(prompt).toContain(text);
     }
   });
