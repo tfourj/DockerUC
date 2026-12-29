@@ -12,6 +12,7 @@ DockerUC/
 │   ├── shared/                      Code used by both server and UI
 │   │   ├── images.ts                Image names, version tags, tag policies, update status
 │   │   ├── backups.ts               Backup modes, kinds, retention and types
+│   │   ├── scripts.ts               Script format, its checks and description, prompt for language models
 │   │   ├── names.ts                 Names shown for services, with those from Coolify
 │   │   ├── exclude.ts               Patterns for services a server leaves out
 │   │   ├── checks.ts                Reasons and failures of image check runs
@@ -35,15 +36,16 @@ DockerUC/
 │   │   ├── registry/                Registry API client and sign-in
 │   │   ├── images/                  Reported images, scheduled checks, update alerts, container updates
 │   │   ├── backups/                 S3 storage, backup and restore jobs, daily schedules, retention, verification, file lists
+│   │   ├── scripts/                 Runs scripts around updates and backups, also after a restart
 │   │   ├── notify/                  Channel config, providers, templates, delivery retries
 │   │   └── routes/                  REST API for the UI and public agent endpoints
 │   └── web/                         React UI
 │       ├── components/              Layout, shared components, shadcn/ui primitives
 │       ├── lib/                     API client, auth client, types, formatting, theme
-│       └── pages/                   Dashboard, Servers, Images, Checks, Backups, Events, Channels, Logs, Settings, auth
+│       └── pages/                   Dashboard, Servers, Images, Checks, Backups, Scripts, Events, Channels, Logs, Settings, auth
 ├── agent/                           Go agent with its image and its install and uninstall scripts
 │   ├── internal/core/               Pairing, encrypted connection, commands, updates, service file
-│   ├── internal/docker/             Docker API client, image inventory, container updates, backups, SQLite copies, file lists, restore
+│   ├── internal/docker/             Docker API client, image inventory, container updates, backups, files chosen by scripts, SQLite copies, file lists, restore
 │   ├── internal/backup/             Encrypted upload and download through signed links
 │   └── cmd/dockeruc-agent/          Agent command and its handlers
 ├── tests/                           bun test suites

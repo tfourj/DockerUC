@@ -28,7 +28,8 @@ read Docker, the patterns in `excluded_images` and `excluded_containers`, `auto_
 
 **`agents`** one per server: `public_key` (Ed25519, signs the handshake), `mode` (`binary` or `docker`), version, os,
 arch, hostname, update state, `auto_update`, and what was allowed on the machine:
-`can_update`, `can_control` and `can_backup`. `disconnect_notified` is set while it is reported as disconnected.
+`can_update`, `can_control`, `can_backup`, and `backup_paths` with the folders scripts may add to backups.
+`disconnect_notified` is set while it is reported as disconnected.
 
 **`enrollment_tokens`** one-time install tokens, stored as SHA-256 only, 15 minutes valid.
 
@@ -87,6 +88,7 @@ is sent once.
 | `path`, `chunks`, `size`   | Folder in the storage and the objects in it                  |
 | `index_chunks`             | Objects after those, which hold the list of its files        |
 | `sources`, `skipped`       | Volumes and folders that were saved or left out              |
+| `include`, `exclude`       | Folders that scripts added, and patterns they left out       |
 | `files`                    | Paths of the compose files and `.env` files in it            |
 | `images`                   | Builds the services ran, for a restore                       |
 | `update`, `scheduled`      | Update that waited for it, or whether it is a daily backup   |
@@ -97,6 +99,13 @@ is sent once.
 **`backup_schedules`** one row per project with daily backups: `time`, `stop`, `folders`, and `keep_last`, `keep_daily`,
 `keep_weekly` and `keep_monthly`. Runs planned up to `handled_at` are done. `error` is why a run that is due could not
 start, `notified` whether that was sent.
+
+## Scripts
+
+**`scripts`** `content` as JSON, the project it belongs to, `enabled`, and when it last ran and why that failed.
+
+**`script_runs`** updates and backups with scripts that are not over yet: `phase`, the steps in `plan`, and the services
+in `stopped` that have to start again.
 
 ## Events and delivery
 

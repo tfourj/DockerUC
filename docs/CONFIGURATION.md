@@ -49,6 +49,7 @@ Without a root shell use `| sudo sh -s -- ...`. New agents update automatically 
 dockeruc-agent status              # pairing and version
 dockeruc-agent allow-updates on    # let DockerUC update containers, then restart the service
 dockeruc-agent allow-backups on    # let DockerUC back up and restore their data, likewise
+dockeruc-agent allow-backup-paths /srv/web    # folders scripts may add to backups, likewise
 journalctl -u dockeruc-agent -f    # logs
 curl -fsSL https://raw.githubusercontent.com/tfourj/DockerUC/main/agent/uninstall.sh | sh    # remove
 ```
@@ -265,6 +266,49 @@ the next backup of the project.
 
 A server makes one backup at a time. When it is busy or offline, a backup starts as soon as it can, and after 6 hours of
 waiting **Backup or restore failed** is sent once. Removing the schedule or the server keeps its backups.
+
+## Scripts
+
+A script changes what happens around the updates and backups of a project, for example to stop another container, restart
+the rest of the project after its database was updated, or save more files. Add one in **Scripts**:
+
+```json
+{
+  "on": "update",
+  "services": ["db"],
+  "before": [{ "stop": "worker" }],
+  "after": [{ "wait": 10 }, { "restart": "@others" }],
+  "failed": [{ "notify": "{service} on {server} was not updated: {error}" }]
+}
+```
+
+The editor shows in words what a script does and what is wrong with it. **Format** there lists all fields, steps and
+variables. A script can stop, start and restart containers, wait and send messages, but not run commands.
+
+**Generate prompt** writes a prompt for any AI chat with the format and the containers, volumes and folders of the server.
+Add what you want, copy it, and paste the answer into the script. DockerUC sends it nowhere, and passwords and
+environment values are not in it.
+
+- If a step in `before` fails, the update or backup does not happen.
+- Containers that `before` stopped are started again at the end, also after a failure or a restart of DockerUC.
+- A step that fails later sends **Script failed**. Steps with `notify` send **Message of a script**.
+  Turn both on in the channels you already have.
+- One script runs at a time on a server. Other updates and backups there wait.
+
+Steps that stop, start or restart need [container updates](#update-containers) to be allowed on the machine.
+
+### Choose files
+
+Scripts with `"on": "backup"` can leave out files with `exclude` and save more folders with `include`. This needs an agent
+newer than 0.3.2. A restore replaces whole volumes and folders, so files left out of them are gone after it.
+
+Allow the folders for `include` on the machine first, since a restore also writes to them:
+
+- **Docker Compose:** set `DOCKERUC_BACKUP_PATHS: "/srv/web,/opt/certs"` in the agent's environment.
+- **Binary:** run `dockeruc-agent allow-backup-paths /srv/web /opt/certs` and `systemctl restart dockeruc-agent`. Each run
+  replaces the list, and `off` clears it.
+
+System folders such as `/etc` are always refused.
 
 ## Private registries
 

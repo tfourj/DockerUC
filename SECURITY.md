@@ -20,7 +20,8 @@ browser ── HTTPS ──> DockerUC server <── encrypted WebSocket ── 
 - **The machine decides.** Agents only read from Docker until updates or backups are allowed on the machine itself.
   The server cannot turn this on.
 - **Commands are a fixed list.** The server can ask for an update, start, stop, restart, backup or restore of a
-  service. There is no command that runs a shell or a program of the server's choice.
+  service. There is no command that runs a shell or a program of the server's choice. Scripts only combine these, and can
+  add folders to backups only where the machine allows them.
 - **Secrets stay on the server.** Saved passwords and tokens are never returned to the browser.
 
 ### Login
