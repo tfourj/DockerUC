@@ -32,9 +32,13 @@ function RegistryDialog({
     const { host, username, insecure } = registry;
     setForm({ host, username: username ?? "", password: "", insecure });
   });
+  const body = { ...form, username: form.username.trim() || null };
+  const test = useAction(() => api.post<{ signedIn: boolean }>("/registries/test", { ...body, id: registry?.id }), {
+    success: ({ signedIn }) => (signedIn ? "Sign-in works" : "This registry does not ask for a sign-in"),
+  });
+  const hasPassword = form.password !== "" || (registry?.hasPassword && form.host.trim() === registry.host);
   const save = useAction(
     () => {
-      const body = { ...form, username: form.username.trim() || null };
       return registry ? api.put(`/registries/${registry.id}`, body) : api.post("/registries", body);
     },
     { invalidate: INVALIDATE, success: registry ? "Registry saved" : "Registry added" },
@@ -89,6 +93,14 @@ function RegistryDialog({
             />
           </SwitchRow>
           <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!form.host.trim() || !hasPassword || test.isPending}
+              onClick={() => test.mutate(undefined)}
+            >
+              {test.isPending ? "Testing" : "Test"}
+            </Button>
             <Button type="submit" disabled={save.isPending}>
               {registry ? "Save" : "Add registry"}
             </Button>

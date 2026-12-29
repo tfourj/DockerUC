@@ -242,7 +242,7 @@ DockerUC itself only the compose files are saved; save its `/data` volume anothe
 ## Private registries
 
 Add the host with a username and access token in **Settings → Registries**. Use `docker.io` for Docker Hub, where a
-sign-in also raises the rate limit. Read access is enough.
+sign-in also raises the rate limit. Read access is enough. **Test** tries the sign-in before you save it.
 
 ## Notifications
 
