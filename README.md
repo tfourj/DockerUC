@@ -17,10 +17,13 @@
 
 ## Screenshots
 
-| | |
+| Dashboard | Images |
 | --- | --- |
-| ![Images of a server with their updates](docs/assets/screenshots/images.webp) | ![Daily backups](docs/assets/screenshots/backups.webp) |
-| ![Files in a backup](docs/assets/screenshots/backup-files.webp) | ![Script around an update](docs/assets/screenshots/script.webp) |
+| ![Dashboard](docs/assets/screenshots/dashboard.webp) | ![Images](docs/assets/screenshots/images.webp) |
+| **Backups** | **Scripts** |
+| ![Backups](docs/assets/screenshots/backups.webp) | ![Scripts](docs/assets/screenshots/script.webp) |
+
+More in [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
 
 ## Features
 

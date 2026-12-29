@@ -49,6 +49,6 @@ DockerUC/
 │   ├── internal/backup/             Encrypted upload and download through signed links
 │   └── cmd/dockeruc-agent/          Agent command and its handlers
 ├── tests/                           bun test suites
-├── docs/                            Configuration, build guide, versioning, database and logo
+├── docs/                            Configuration, build guide, versioning, database, screenshots and logo
 └── .github/workflows/               build (checks, Docker image, server release), agent release
 ```
