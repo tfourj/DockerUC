@@ -44,23 +44,25 @@ function sendUpdate(agentId: string, id: ServiceId, { image, digest, tag }: Inst
 }
 
 /**
- * Has the agent install the newer build, or another version when one is given, after a backup where that is turned on.
+ * Has the agent install the newer build, or the build or version that is given, after a backup where that is turned on.
  * Returns why that is not possible, or null once it was asked.
  */
-export function startUpdate(row: ServiceRow, version?: { tag: string; digest: string }): string | null {
+export function startUpdate(row: ServiceRow, chosen?: { tag?: string; digest: string }): string | null {
   const { container, agent, update, settings, server } = row;
-  const { build: newer, versions } = updatePlan(row);
-  const build = version ?? newer;
+  const { build: newer, builds, versions } = updatePlan(row);
+  const build = chosen ?? newer;
+  const tag = chosen?.tag;
   if (!agent?.canUpdate) return "container updates are not allowed on this server";
   if (!agentHub.isConnected(agent.id)) return "agent is not connected";
   if (isUpdating(update)) return "the update is already running";
   if (!build) return "there is no newer build of this tag to install";
-  if (version && !agent.canControl) return "this needs a newer agent";
-  if (version && !versions.includes(version.tag)) return "this version is not offered any more";
+  if (tag && !agent.canControl) return "this needs a newer agent";
+  const offered = tag ? versions.includes(tag) : builds.some(({ digest }) => digest === build.digest);
+  if (!offered) return "this version is not offered any more";
   if (activeBackup(server.id)) return "a backup or restore is running on this server";
   const { service, image } = container;
   const mode = settings.backupMode ?? server.backupMode;
-  const install: Install = { image, digest: build.digest, ...(version ? { tag: version.tag } : {}) };
+  const install: Install = { image, digest: build.digest, ...(tag ? { tag } : {}) };
   if (mode === "off") {
     sendUpdate(agent.id, container, install);
     return null;
@@ -82,6 +84,14 @@ export function mayAutoUpdate(update: ServiceUpdateRow | null, digest: string, n
   return now - (update.changedAt?.getTime() ?? 0) >= (update.status === "failed" ? RETRY_MS : UPDATE_TTL_MS);
 }
 
+/** Whether a build came before the one that was rolled back, or before a restore. It is not installed by itself. */
+function isBeforeRollback({ update, image }: ServiceRow, digest: string): boolean {
+  if (update?.status !== "rolled_back" || !image) return false;
+  const order = [image.digest, ...image.builds.map((build) => build.digest)];
+  const rolledBack = order.indexOf(update.target);
+  return rolledBack >= 0 && order.indexOf(digest) > rolledBack;
+}
+
 /** Starts the next automatic update on every server, or on one. Each server updates one service at a time. */
 export function runAutoUpdates(serverId?: string) {
   const byServer = new Map<string, ServiceRow[]>();
@@ -94,7 +104,8 @@ export function runAutoUpdates(serverId?: string) {
     if (!rows[0]!.agent || !agentHub.isConnected(rows[0]!.agent.id)) continue;
     const next = rows.find((row) => {
       const { build, auto } = updatePlan(row);
-      return auto && build?.ready && mayAutoUpdate(row.update, build.digest);
+      if (!auto || !build?.ready || isBeforeRollback(row, build.digest)) return false;
+      return mayAutoUpdate(row.update, build.digest);
     });
     if (!next) continue;
     const { container, server } = next;

@@ -10,6 +10,7 @@ import { compareNames } from "../../shared/sort";
 import type { Inventory, InventoryItem } from "../../shared/images";
 import { queueImageChecks } from "./checker";
 import { namesOf } from "./names";
+import { knownVersion } from "./view";
 
 const SOURCE_LABEL = "org.opencontainers.image.source";
 
@@ -149,6 +150,8 @@ export function saveInventory(serverId: string, inventory: Inventory, now = new 
       const row = toRow(serverId, item);
       const id = `${row.project}\n${row.service}`;
       const before = known.get(id);
+      const image = row.imageKey && tx.select().from(images).where(eq(images.key, row.imageKey)).get();
+      if (image) row.version ??= knownVersion(image, row.digests);
       known.delete(id);
       if (row.imageKey) {
         imagesInUse.set(row.imageKey, row);
@@ -173,7 +176,9 @@ export function saveInventory(serverId: string, inventory: Inventory, now = new 
       tx.insert(images).values({ key, registry, repository, tag: ref.tag! }).onConflictDoNothing().run();
       // A server that just pulled may be ahead of the last check, so the known digest is looked up again.
       const image = tx.select().from(images).where(eq(images.key, key)).get()!;
-      const pulled = changed.has(key) && image.digest && !changed.get(key)!.includes(image.digest);
+      const digests = changed.get(key);
+      const seen = [image.digest, ...image.builds.map((build) => build.digest)];
+      const pulled = digests && image.digest && !digests.some((digest) => seen.includes(digest));
       if (pulled) tx.update(images).set({ checkedAt: null }).where(eq(images.key, key)).run();
     }
     tx.update(servers)

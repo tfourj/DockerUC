@@ -4,13 +4,14 @@ import { containers, images } from "../db/schema";
 import { emitEvent } from "../events";
 import { createLogger } from "../logger";
 import { registryAuth } from "../registry/auth";
-import { RegistryClient } from "../registry/client";
+import { RegistryClient, RegistryError } from "../registry/client";
 import { getSettings } from "../settings";
-import { imageVersion, newerTags, parseTag, versionTagsFor, type NewerTag } from "../../shared/images";
+import { imageVersion, newerTags, parseTag, stayedLongEnough, versionTagsFor } from "../../shared/images";
+import type { NewerTag, PastBuild } from "../../shared/images";
 import { notifyDueUpdates } from "./notify";
 import { imageNeeds, type Need } from "./service-settings";
 import { runAutoUpdates } from "./updates";
-import { imageRows, usedImageKeys, type ImageRow } from "./view";
+import { imageRows, knownVersion, usedImageKeys, type ImageRow } from "./view";
 
 const log = createLogger("images");
 
@@ -29,7 +30,15 @@ export const tagDigest = (row: ImageRow, tag: string) => client.digest(row, tag)
 /** Version tags compared with "latest" when the image does not state its version. */
 const VERSION_TAG_LOOKUPS = 5;
 
-type Remote = Pick<ImageRow, "digest" | "version" | "createdAt" | "digestSince" | "newer">;
+/** Newer versions read per major version, to find one that is old enough. */
+const MAX_NEWER = 5;
+/** Past builds remembered per image. */
+const MAX_BUILDS = 50;
+
+type Remote = Pick<
+  ImageRow,
+  "digest" | "version" | "createdAt" | "digestSince" | "digestSeenAt" | "builds" | "newer"
+>;
 
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const past = (date: Date | null) => (date && date.getTime() < Date.now() ? date : new Date());
@@ -76,6 +85,62 @@ async function tagSince(row: ImageRow, tag: string, registry: RegistryClient) {
   }
 }
 
+const isOld = (since: number, { minAgeMinutes }: Need) => Date.now() - since >= minAgeMinutes * 60_000;
+
+/** The builds before `digest`. A tag that went back to an earlier build took back those that came after it. */
+export function pastBuilds(row: ImageRow, digest: string): PastBuild[] {
+  if (!row.digest || row.digest === digest) return row.builds;
+  const back = row.builds.findIndex((build) => build.digest === digest);
+  if (back >= 0) return row.builds.slice(back + 1);
+  if (!row.digestSince) return row.builds;
+  const since = row.digestSince.getTime();
+  const last = {
+    digest: row.digest,
+    version: row.version,
+    createdAt: row.createdAt?.getTime() ?? null,
+    since,
+    seenAt: row.digestSeenAt?.getTime() ?? since,
+  };
+  return [last, ...row.builds].slice(0, MAX_BUILDS);
+}
+
+/** Marks builds the registry deleted. Only asks for those that could be installed. */
+async function markGone(row: ImageRow, builds: PastBuild[], needs: Need[], registry: RegistryClient) {
+  const checked = [...builds];
+  for (const [i, build] of builds.entries()) {
+    if (!needs.some(({ minAgeMinutes }) => stayedLongEnough(build, minAgeMinutes))) continue;
+    try {
+      await registry.digest(row, build.digest);
+      checked[i] = { ...build, gone: false };
+    } catch (error) {
+      if (!(error instanceof RegistryError && error.status === 404)) continue;
+      checked[i] = { ...build, gone: true };
+      continue;
+    }
+    if (needs.every((need) => isOld(build.since, need) && stayedLongEnough(build, need.minAgeMinutes))) break;
+  }
+  return checked;
+}
+
+/** Newer version tags, from the newest down to the first that is old enough. */
+async function findNewer(row: ImageRow, needs: Need[], registry: RegistryClient): Promise<NewerTag[]> {
+  const followsTags = parseTag(row.tag) !== null && needs.some(({ policy }) => policy !== "digest");
+  if (!followsTags) return [];
+  const tags = await registry.tags(row);
+  const known = new Map(row.newer.map(({ tag, since }) => [tag, since]));
+  const newer = new Map<string, number>();
+  for (const need of needs) {
+    for (const found of Object.values(newerTags(row.tag, tags, need.policy, need.prereleases))) {
+      for (const tag of found.slice(0, MAX_NEWER)) {
+        const since = newer.get(tag) ?? known.get(tag) ?? (await tagSince(row, tag, registry)).getTime();
+        newer.set(tag, since);
+        if (isOld(since, need)) break;
+      }
+    }
+  }
+  return [...newer].map(([tag, since]) => ({ tag, since }));
+}
+
 /** Reads what the registry has. `needs` tells which newer versions its services want to know. */
 export async function lookUp(row: ImageRow, needs: Need[], registry: RegistryClient = client): Promise<Remote> {
   const digest = await registry.digest(row, row.tag);
@@ -83,30 +148,21 @@ export async function lookUp(row: ImageRow, needs: Need[], registry: RegistryCli
   const { createdAt, ...described } = await describeDigest(row, digest, registry);
   let { version } = described;
   if (!version) version = moved ? await versionFromTags(row, digest, registry) : row.version;
-  // A tag can move to an image built long ago, so what counts is when it was seen to move.
-  const digestSince = moved ? past(row.digest ? null : createdAt) : row.digestSince;
-
-  const followsTags = parseTag(row.tag) !== null && needs.some(({ policy }) => policy !== "digest");
-  const tags = followsTags ? await registry.tags(row) : [];
-  const wanted = needs.flatMap(({ policy, prereleases }) => {
-    return Object.values(newerTags(row.tag, tags, policy, prereleases));
-  });
-  const newer: NewerTag[] = [];
-  for (const tag of new Set(wanted)) {
-    if (!tag) continue;
-    const known = row.newer.find((entry) => entry.tag === tag)?.since;
-    newer.push({ tag, since: known ?? (await tagSince(row, tag, registry)).getTime() });
-  }
-  return { digest, version, createdAt, digestSince, newer };
+  // A tag can move to an image built long ago, so what counts is when it was seen to move, the first time.
+  const before = row.builds.find((build) => build.digest === digest);
+  const movedAt = before ? new Date(before.since) : past(row.digest ? null : createdAt);
+  const digestSince = moved ? movedAt : row.digestSince;
+  const builds = await markGone(row, pastBuilds(row, digest), needs, registry);
+  const newer = await findNewer(row, needs, registry);
+  return { digest, version, createdAt, digestSince, digestSeenAt: new Date(), builds, newer };
 }
 
 /** Services whose image states no version show the one found for its digest. */
-function nameInstalled(row: ImageRow, { digest, version }: Remote) {
-  if (!digest || !version) return;
+function nameInstalled(row: ImageRow) {
   const unnamed = and(eq(containers.imageKey, row.key), isNull(containers.version));
   for (const container of db.select().from(containers).where(unnamed).all()) {
-    if (!container.digests.includes(digest)) continue;
-    db.update(containers).set({ version }).where(eq(containers.id, container.id)).run();
+    const version = knownVersion(row, container.digests);
+    if (version) db.update(containers).set({ version }).where(eq(containers.id, container.id)).run();
   }
 }
 
@@ -120,7 +176,7 @@ async function checkImage(row: ImageRow, needs: Need[]): Promise<FailedCheck | n
       .set({ ...remote, checkedAt: new Date(), error: null, failures: 0 })
       .where(eq(images.key, row.key))
       .run();
-    nameInstalled(row, remote);
+    nameInstalled({ ...row, ...remote });
     return null;
   } catch (error) {
     const message = reason(error);

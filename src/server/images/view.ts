@@ -2,7 +2,7 @@ import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { db } from "../db/client";
 import { agents, backups, containers, images, servers, serviceUpdates, settingsGroups } from "../db/schema";
 import { getSettings } from "../settings";
-import { evaluateImage, newerBuild, newerTags, parseImageRef, registryUrl } from "../../shared/images";
+import { evaluateImage, newerBuilds, newerTags, parseImageRef, registryUrl } from "../../shared/images";
 import { compareNames } from "../../shared/sort";
 import { namesOf } from "./names";
 import { settingsOf } from "./service-settings";
@@ -25,17 +25,12 @@ function remoteOf({ image, settings, update }: ServiceRow) {
   const { minAgeMinutes, failedChecksBeforeAlert, tagPolicy } = getSettings();
   const { policy, prereleases, ignored } = settings;
   const tags = image.newer.map(({ tag }) => tag);
-  const { newest, major } = newerTags(image.tag, tags, policy ?? tagPolicy, prereleases);
-  const since = (tag: string | null) => {
-    const time = image.newer.find((newer) => newer.tag === tag)?.since;
-    return time ? new Date(time) : null;
-  };
+  const { minors, majors } = newerTags(image.tag, tags, policy ?? tagPolicy, prereleases);
+  const known = (tag: string) => image.newer.find((newer) => newer.tag === tag)!;
   return {
     ...image,
-    newestTag: newest,
-    newestSince: since(newest),
-    newestMajor: major,
-    majorSince: since(major),
+    minors: minors.map(known),
+    majors: majors.map(known),
     ignored,
     prereleases,
     skipped: update?.skipped ?? [],
@@ -79,16 +74,17 @@ export function serviceRows(serverId?: string) {
 
 export type ServiceRow = ReturnType<typeof serviceRows>[number];
 
-/** The build and versions that can be installed, and whether the build is installed by itself. */
+/** The builds and versions that can be installed, and whether the first build is installed by itself. */
 export function updatePlan(row: ServiceRow) {
   const { container, server, settings, agent } = row;
   const installable = agent?.canUpdate && container.state === "running" && !container.image.includes("@");
   const { offers } = evaluateRow(row);
-  const build = installable ? newerBuild(container, offers) : null;
+  const builds = installable ? newerBuilds(container, offers) : [];
   // Agents that can start containers can also change the version.
   const newer = installable && agent.canControl ? offers.filter(({ level }) => level !== "rebuild") : [];
   const versions = newer.filter(({ status }) => status === "update" || status === "waiting").map((o) => o.latest!);
-  return { build, versions, auto: !!agent?.canUpdate && (settings.autoUpdate ?? server.autoUpdate) };
+  const auto = !!agent?.canUpdate && (settings.autoUpdate ?? server.autoUpdate);
+  return { build: builds[0] ?? null, builds, versions, auto };
 }
 
 /** Projects that are being backed up or restored, by server. */
@@ -110,6 +106,8 @@ function serialize(row: ServiceRow, busy: ReturnType<typeof busyProjects>) {
     serverName: server.name,
     ...evaluation,
     registryUrl: ref ? registryUrl(ref) : null,
+    /** The build the tag points at now. */
+    latestDigest: image?.digest ?? null,
     latestCreatedAt: image?.createdAt ?? null,
     checkedAt: image?.checkedAt ?? null,
     checkError: image?.error ?? null,
@@ -141,6 +139,11 @@ export function listImages(serverId?: string): ImageView[] {
         compareNames(a.project, b.project) ||
         compareNames(a.serviceName, b.serviceName),
     );
+}
+
+/** Version of an installed build, when it is or was behind the tag. */
+export function knownVersion(image: ImageRow, digests: string[]): string | null {
+  return [image, ...image.builds].find(({ digest }) => digest && digests.includes(digest))?.version ?? null;
 }
 
 /** Image keys used by a server, or by all of them. */

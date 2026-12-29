@@ -68,7 +68,8 @@ is sent once.
 | --------------------------------- | ----------------------------------------------------- |
 | `digest`, `version`, `created_at` | What the tag points at now                            |
 | `newer`                           | Newer version tags its services want to know, and when they came out |
-| `digest_since`                    | When the digest came out, for the minimum age         |
+| `digest_since`, `digest_seen_at`  | When the tag moved to the digest, and the last check that saw it there |
+| `builds`                          | Builds the tag pointed at before, newest first        |
 | `checked_at`, `error`, `failures` | Last check                                            |
 
 **`registries`** sign-ins for private registries, with *encrypted* `password_enc`.

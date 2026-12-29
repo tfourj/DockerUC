@@ -5,7 +5,7 @@ import {
   imageKey,
   imageVersion,
   isPrerelease,
-  newerBuild,
+  newerBuilds,
   newestTag,
   parseImageRef,
   parseTag,
@@ -115,27 +115,28 @@ describe("version of an image", () => {
   });
 });
 
+const tags = (tag: string, since: Date | null = null) => [{ tag, since: since && since.getTime() }];
+
 describe("update decision", () => {
   const installed = { image: "nginx:1.27.3", tag: "1.27.3", digests: [DIGEST], version: "1.27.3" };
   const remote: RemoteImage = {
     digest: DIGEST,
     version: "1.27.3",
-    newestTag: null,
-    newestMajor: null,
-    majorSince: null,
+    builds: [],
+    minors: [],
+    majors: [],
     failing: false,
     checkedAt: new Date(),
     ignored: false,
     skipped: [],
     prereleases: false,
     digestSince: null,
-    newestSince: null,
     minAgeMinutes: 1440,
   };
 
   test("current, newer tag and rebuilt tag", () => {
     expect(evaluateImage(installed, remote).status).toBe("current");
-    const tag = evaluateImage(installed, { ...remote, newestTag: "1.29.0" });
+    const tag = evaluateImage(installed, { ...remote, minors: tags("1.29.0") });
     expect(tag).toMatchObject({ status: "suggestion", level: "minor", latest: "1.29.0", target: "tag:1.29.0" });
     const rebuild = evaluateImage(installed, { ...remote, digest: NEWER });
     expect(rebuild).toMatchObject({ status: "update", level: "rebuild", target: NEWER });
@@ -144,18 +145,18 @@ describe("update decision", () => {
   });
 
   test("a skipped update stays quiet until the next one", () => {
-    const skipped = { ...remote, newestTag: "1.29.0", skipped: ["tag:1.29.0"] };
+    const skipped = { ...remote, minors: tags("1.29.0"), skipped: ["tag:1.29.0"] };
     expect(evaluateImage(installed, skipped).status).toBe("skipped");
-    expect(evaluateImage(installed, { ...skipped, newestTag: "1.29.1" }).status).toBe("suggestion");
+    expect(evaluateImage(installed, { ...skipped, minors: tags("1.29.1") }).status).toBe("suggestion");
   });
 
   test("an update waits until it is old enough", () => {
     const now = Date.now();
     const hoursAgo = (hours: number) => new Date(now - hours * 3600_000);
-    const tag = { ...remote, newestTag: "1.29.0", newestSince: hoursAgo(20) };
+    const tag = { ...remote, minors: tags("1.29.0", hoursAgo(20)) };
     const waiting = evaluateImage(installed, tag, now);
     expect(waiting).toMatchObject({ status: "waiting", latest: "1.29.0", readyAt: new Date(now + 4 * 3600_000) });
-    expect(evaluateImage(installed, { ...tag, newestSince: hoursAgo(25) }, now).status).toBe("suggestion");
+    expect(evaluateImage(installed, { ...tag, minors: tags("1.29.0", hoursAgo(25)) }, now).status).toBe("suggestion");
     expect(evaluateImage(installed, { ...tag, minAgeMinutes: 0 }, now).status).toBe("suggestion");
     const rebuild = { ...remote, digest: NEWER, digestSince: hoursAgo(1) };
     expect(evaluateImage(installed, rebuild, now).status).toBe("waiting");
@@ -173,27 +174,93 @@ describe("update decision", () => {
 
   test("newer versions are only suggested and do not hide updates of the tag in use", () => {
     const forgejo = { image: "forgejo:15", tag: "15", digests: [DIGEST], version: "15.0.3" };
-    const major = { ...remote, newestMajor: "17" };
+    const major = { ...remote, majors: tags("17") };
     const upToDate = evaluateImage(forgejo, major);
     expect(upToDate).toMatchObject({ status: "suggestion", level: "major", current: "15.0.3", latest: "17" });
-    expect(newerBuild(forgejo, upToDate.offers)).toBeNull();
+    expect(newerBuilds(forgejo, upToDate.offers)).toEqual([]);
 
     const rebuilt = evaluateImage(forgejo, { ...major, digest: NEWER, version: "15.0.4" });
     expect(rebuilt).toMatchObject({ status: "update", level: "rebuild", current: "15.0.3", latest: "15.0.4" });
     expect(rebuilt.offers.map((offer) => offer.target)).toEqual([NEWER, "tag:17"]);
-    expect(newerBuild(forgejo, rebuilt.offers)).toEqual({ digest: NEWER, latest: "15.0.4", ready: true });
+    expect(newerBuilds(forgejo, rebuilt.offers)).toEqual([{ digest: NEWER, latest: "15.0.4", ready: true }]);
 
     expect(evaluateImage(forgejo, { ...major, skipped: ["tag:17"] }).status).toBe("skipped");
     expect(evaluateImage(forgejo, { ...major, skipped: [NEWER], digest: NEWER }).status).toBe("suggestion");
     expect(evaluateImage(forgejo, { ...major, failing: true }).status).toBe("error");
-    const young = { ...major, majorSince: new Date(), minAgeMinutes: 1440 };
+    const young = { ...major, majors: tags("17", new Date()), minAgeMinutes: 1440 };
     expect(evaluateImage(forgejo, young).status).toBe("waiting");
     expect(evaluateImage(forgejo, { ...young, digest: NEWER }).status).toBe("update");
-    const all = evaluateImage(installed, { ...major, newestTag: "1.29.0", digest: NEWER });
+    const all = evaluateImage(installed, { ...major, minors: tags("1.29.0"), digest: NEWER });
     expect(all.offers.map((offer) => offer.level)).toEqual(["rebuild", "minor", "major"]);
     expect(all).toMatchObject({ status: "update", level: "rebuild" });
-    const minor = evaluateImage(installed, { ...major, newestTag: "1.29.0" });
+    const minor = evaluateImage(installed, { ...major, minors: tags("1.29.0") });
     expect(minor).toMatchObject({ status: "suggestion", level: "minor", latest: "1.29.0" });
+  });
+
+  describe("a tag that moves every day", () => {
+    const now = Date.now();
+    const ago = (hours: number) => now - hours * 3600_000;
+    const sha = (char: string) => `sha256:${char.repeat(64)}`;
+    const latest = { image: "app", tag: "latest", digests: [DIGEST], version: "1.0" };
+    const build = (char: string, since: number, seen: number, version = `1.${char}`) => {
+      return { digest: sha(char), version, createdAt: ago(since), since: ago(since), seenAt: ago(seen) };
+    };
+    /** "e" since 6 hours, before it "d" for a day, and so on until the installed one. */
+    const daily: RemoteImage = {
+      ...{ ...remote, digest: sha("e"), version: "1.e", digestSince: new Date(ago(6)) },
+      builds: [build("d", 30, 8), build("c", 54, 32), { ...build("a", 78, 56), digest: DIGEST }],
+    };
+    const offered = (change: Partial<RemoteImage> = {}, from: object = {}) =>
+      evaluateImage({ ...latest, ...from }, { ...daily, ...change }, now).offers.map((o) => [o.latest, o.status]);
+
+    test("still updates, to the newest build that is old enough", () => {
+      expect(evaluateImage(latest, daily, now)).toMatchObject({ status: "update", latest: "1.d", target: sha("d") });
+      expect(offered()).toEqual([["1.d", "update"], ["1.e", "waiting"]]);
+      // Once that one runs, only the next is left.
+      expect(offered({}, { digests: [sha("d")] })).toEqual([["1.e", "waiting"]]);
+      expect(offered({ minAgeMinutes: 0 })).toEqual([["1.e", "update"]]);
+    });
+
+    test("shows when the first one is ready while all wait", () => {
+      const builds = [build("d", 20, 7), daily.builds[2]!];
+      expect(offered({ builds })).toEqual([["1.d", "waiting"], ["1.e", "waiting"]]);
+      expect(evaluateImage(latest, { ...daily, builds }, now).readyAt).toEqual(new Date(ago(-4)));
+    });
+
+    test("never falls back to a build that was replaced soon, or is gone", () => {
+      const [, c, own] = daily.builds;
+      expect(offered({ builds: [build("d", 30, 19), c!, own!] })).toEqual([["1.c", "update"], ["1.e", "waiting"]]);
+      expect(offered({ builds: [build("d", 30, 18), own!] })).toEqual([["1.d", "update"], ["1.e", "waiting"]]);
+      expect(offered({ builds: [{ ...daily.builds[0]!, gone: true }, own!] })).toEqual([["1.e", "waiting"]]);
+    });
+
+    test("never goes back to a build before the installed one", () => {
+      const unseen = { digests: [sha("f")] };
+      expect(offered({}, unseen)).toEqual([["1.e", "waiting"]]);
+      expect(offered({}, { ...unseen, imageCreatedAt: new Date(ago(10)) })).toEqual([["1.e", "waiting"]]);
+      const older = { ...unseen, imageCreatedAt: new Date(ago(100)) };
+      expect(offered({}, older)).toEqual([["1.d", "update"], ["1.e", "waiting"]]);
+    });
+
+    test("skipping one leaves out those before it", () => {
+      expect(offered({ skipped: [sha("e")] })).toEqual([["1.e", "skipped"]]);
+      expect(offered({ skipped: [sha("d")] })).toEqual([["1.e", "waiting"], ["1.d", "skipped"]]);
+    });
+
+    test("a pre-release does not hide the stable build before it", () => {
+      const rc = { version: "2.0.0-rc.1" };
+      expect(offered(rc)).toEqual([["1.d", "update"], ["2.0.0-rc.1", "prerelease"]]);
+      const builds = [build("d", 30, 8, "1.1.0-rc.1"), ...daily.builds.slice(1)];
+      expect(offered({ builds })).toEqual([["1.c", "update"], ["1.e", "waiting"]]);
+    });
+  });
+
+  test("a version that is too new does not hide the one before it", () => {
+    const now = Date.now();
+    const minors = [...tags("1.28.4", new Date(now)), ...tags("1.28.3", new Date(0)), ...tags("1.28.2", new Date(0))];
+    const found = evaluateImage(installed, { ...remote, minors }, now);
+    expect(found).toMatchObject({ status: "suggestion", latest: "1.28.3" });
+    expect(found.offers.map((o) => [o.latest, o.status])).toEqual([["1.28.3", "update"], ["1.28.4", "waiting"]]);
   });
 
   test("images without anything to compare", () => {

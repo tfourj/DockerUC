@@ -55,7 +55,7 @@ describe("settings of the same image on two servers", () => {
     await change(nginx(nas).id, { ignored: true });
     expect([nginx(nas).status, nginx(vps).status]).toEqual(["ignored", "suggestion"]);
     // It is still looked up for the other one.
-    expect(imageNeeds().get(KEY)).toEqual([{ policy: "major", prereleases: false }]);
+    expect(imageNeeds().get(KEY)).toMatchObject([{ policy: "major", prereleases: false }]);
     await change(nginx(vps).id, { ignored: true });
     expect(imageNeeds().size).toBe(0);
   });

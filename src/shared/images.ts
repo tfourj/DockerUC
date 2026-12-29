@@ -153,6 +153,18 @@ export type TagPolicy = (typeof TAG_POLICIES)[number];
 /** A newer version tag, and when it was built if that is known. */
 export type NewerTag = { tag: string; since: number | null };
 
+/** A build the tag pointed at before. Times are in milliseconds. */
+export type PastBuild = {
+  digest: string;
+  version: string | null;
+  createdAt: number | null;
+  /** When the tag was seen to move to it, and when it was last seen there. */
+  since: number;
+  seenAt: number;
+  /** The registry does not have it any more. */
+  gone?: boolean;
+};
+
 /** Which newer version tags are suggested. New builds of the tag in use always count. */
 export const TAG_POLICY_LABELS: Record<TagPolicy, string> = {
   major: "Any newer version",
@@ -173,29 +185,29 @@ function allowedBy(policy: TagPolicy, from: TagVersion, to: TagVersion): boolean
  * Pre-releases count only when asked for, or when `current` is one itself.
  */
 export function newestTag(current: string, tags: string[], policy: TagPolicy, prereleases = false): string | null {
-  const from = parseTag(current);
-  if (!from) return null;
-  let best = from;
-  let bestTag: string | null = null;
-  for (const tag of tags) {
-    const candidate = parseTag(tag);
-    if (!candidate || candidate.shape !== from.shape || !allowedBy(policy, from, candidate)) continue;
-    if (candidate.pre && !prereleases && !from.pre) continue;
-    // Some images mix versions with dates or build numbers, for example "2.4" and "20240101".
-    if (from.parts[0]! < 1000 && candidate.parts[0]! >= 1000) continue;
-    if (compareTags(candidate, best) > 0) {
-      best = candidate;
-      bestTag = tag;
-    }
-  }
-  return bestTag;
+  return versionsAfter(current, tags, policy, prereleases)[0] ?? null;
 }
 
-/** The newest tag of the same major version, and the newest of a later one, which must not hide the first. */
+/** All newer tags that the policy allows, newest first. */
+function versionsAfter(current: string, tags: string[], policy: TagPolicy, prereleases: boolean): string[] {
+  const from = parseTag(current);
+  if (!from) return [];
+  const newer = tags.flatMap((tag) => {
+    const version = parseTag(tag);
+    if (!version || version.shape !== from.shape || !allowedBy(policy, from, version)) return [];
+    if (version.pre && !prereleases && !from.pre) return [];
+    // Some images mix versions with dates or build numbers, for example "2.4" and "20240101".
+    if (from.parts[0]! < 1000 && version.parts[0]! >= 1000) return [];
+    return compareTags(version, from) > 0 ? [{ tag, version }] : [];
+  });
+  return newer.sort((a, b) => compareTags(b.version, a.version)).map(({ tag }) => tag);
+}
+
+/** Newer tags of the same major version, and of later ones, which must not hide the first. Newest first. */
 export function newerTags(current: string, tags: string[], policy: TagPolicy, prereleases = false) {
-  const newest = newestTag(current, tags, policy === "major" ? "minor" : policy, prereleases);
-  const highest = policy === "major" ? newestTag(current, tags, policy, prereleases) : null;
-  return { newest, major: highest === newest ? null : highest };
+  const minors = versionsAfter(current, tags, policy === "major" ? "minor" : policy, prereleases);
+  const all = policy === "major" ? versionsAfter(current, tags, policy, prereleases) : [];
+  return { minors, majors: all.filter((tag) => !minors.includes(tag)) };
 }
 
 const CHANNEL = /(?<![a-z0-9])(latest|stable)(?![a-z0-9])/i;
@@ -305,14 +317,17 @@ export type InstalledImage = {
   tag: string | null;
   digests: string[];
   version: string | null;
+  imageCreatedAt?: Date | null;
 };
 
 export type RemoteImage = {
   digest: string | null;
   version: string | null;
-  /** Newest version tag of the same major version, and of any later one. */
-  newestTag: string | null;
-  newestMajor: string | null;
+  /** Builds the tag pointed at before, newest first. */
+  builds: PastBuild[];
+  /** Newer version tags of the same major version, and of later ones, newest first. */
+  minors: NewerTag[];
+  majors: NewerTag[];
   /** Too many checks in a row failed. A single failure keeps the last known state. */
   failing: boolean;
   checkedAt: Date | string | null;
@@ -321,11 +336,9 @@ export type RemoteImage = {
   skipped: string[];
   /** Report pre-releases too. */
   prereleases: boolean;
-  /** Since when the tag points at `digest`, and since when the newer tags exist. Null when not known. */
+  /** Since when the tag points at `digest`. Null when not known. */
   digestSince: Date | null;
-  newestSince: Date | null;
-  majorSince: Date | null;
-  /** Minutes without a newer release before an update is reported. */
+  /** Minutes a release has to be out before it is reported. */
   minAgeMinutes: number;
 };
 
@@ -392,31 +405,77 @@ export const tagTarget = (tag: string) => `tag:${tag}`;
 /** Another version tag is only suggested. An update is a new build of the tag in use. */
 export const isSuggestion = ({ level }: Pick<Offer, "level">) => level !== "rebuild";
 
-/** A new build of the tag in use comes first, then newer versions of the same major version, then a new major. */
-function findOffers(installed: InstalledImage, remote: RemoteImage, now: number): Offer[] {
-  const offers: Offer[] = [];
-  const add = (offer: Omit<Offer, "status" | "readyAt">, since: Date | null) => {
-    const readyAt = since && new Date(since.getTime() + remote.minAgeMinutes * MINUTE);
-    if (remote.skipped.includes(offer.target)) offers.push({ ...offer, status: "skipped", readyAt: null });
-    else if (readyAt && readyAt.getTime() > now) offers.push({ ...offer, status: "waiting", readyAt });
-    else offers.push({ ...offer, status: "update", readyAt: null });
-  };
-  const addTag = (latest: string | null, since: Date | null) => {
-    const tag = installed.tag!;
-    if (latest) add({ level: updateLevel(tag, latest), current: tag, latest, target: tagTarget(latest) }, since);
-  };
+/**
+ * Whether the tag stayed on a build long enough to fall back to it. A broken or malicious build is usually replaced
+ * soon, and must not be installed once it is old enough. Counts only until the last check that still saw it.
+ */
+export function stayedLongEnough({ since, seenAt }: PastBuild, minAgeMinutes: number): boolean {
+  return seenAt - since >= (minAgeMinutes * MINUTE) / 2;
+}
 
-  if (remote.digest && !installed.digests.includes(remote.digest)) {
-    const current = installed.version ?? installed.tag;
-    const build = { level: "rebuild", current, latest: remote.version, target: remote.digest } as const;
-    const unwanted = !remote.prereleases && expectsStable(installed.tag!) && isPrerelease(remote.version);
-    // Someone already running a pre-release gets the next one too.
-    if (unwanted && !isPrerelease(installed.version)) offers.push({ ...build, status: "prerelease", readyAt: null });
-    else add(build, remote.digestSince);
+type Candidate = Omit<Offer, "status" | "readyAt"> & { since: number | null; prerelease?: boolean };
+
+/**
+ * The newest candidate that is old enough, so that frequent releases do not put off updates forever. The newest one
+ * that still waits is listed after it, or when all wait, after the one that is ready first. Skipping one also leaves
+ * out those before it. Candidates come newest first.
+ */
+function pickOffers(candidates: Candidate[], { skipped, minAgeMinutes }: RemoteImage, now: number): Offer[] {
+  const ready: Offer[] = [];
+  const waiting: (Offer & { readyAt: Date })[] = [];
+  const unwanted: Offer[] = [];
+  for (const { since, prerelease, ...offer } of candidates) {
+    if (skipped.includes(offer.target)) {
+      unwanted.push({ ...offer, status: "skipped", readyAt: null });
+      break;
+    }
+    const readyAt = new Date((since ?? 0) + minAgeMinutes * MINUTE);
+    if (prerelease) unwanted.push({ ...offer, status: "prerelease", readyAt: null });
+    else if (readyAt.getTime() > now) waiting.push({ ...offer, status: "waiting", readyAt });
+    else {
+      ready.push({ ...offer, status: "update", readyAt: null });
+      break;
+    }
   }
-  addTag(remote.newestTag, remote.newestSince);
-  addTag(remote.newestMajor, remote.majorSince);
-  return offers;
+  const [first] = waiting.toSorted((a, b) => a.readyAt.getTime() - b.readyAt.getTime());
+  const listed = waiting.filter((offer) => offer === waiting[0] || (offer === first && !ready.length));
+  return [...ready, ...listed.sort((a, b) => a.readyAt.getTime() - b.readyAt.getTime()), ...unwanted];
+}
+
+/** Builds of the tag that came after the installed one, newest first. */
+function buildsAfter(installed: InstalledImage, remote: RemoteImage): Candidate[] {
+  const { digest, version, digestSince, builds, minAgeMinutes } = remote;
+  if (!digest || installed.digests.includes(digest)) return [];
+  const own = builds.findIndex((build) => installed.digests.includes(build.digest));
+  // An installed build that was never seen here can be newer than the past ones. Then only the build dates tell.
+  const builtAt = installed.imageCreatedAt?.getTime() ?? 0;
+  const isLater = ({ createdAt }: PastBuild) => builtAt > 0 && createdAt !== null && createdAt > builtAt;
+  const past = own < 0 ? builds.filter(isLater) : builds.slice(0, own);
+  // Someone already running a pre-release gets the next one too.
+  const stableOnly = !remote.prereleases && expectsStable(installed.tag!) && !isPrerelease(installed.version);
+  const usable = past.filter((build) => {
+    return !build.gone && stayedLongEnough(build, minAgeMinutes) && !(stableOnly && isPrerelease(build.version));
+  });
+  const current = installed.version ?? installed.tag;
+  const candidate = (target: string, latest: string | null, since: number | null): Candidate => {
+    return { level: "rebuild", current, latest, target, since, prerelease: stableOnly && isPrerelease(latest) };
+  };
+  return [
+    candidate(digest, version, digestSince?.getTime() ?? null),
+    ...usable.map((build) => candidate(build.digest, build.version, build.since)),
+  ];
+}
+
+/** New builds of the tag in use come first, then newer versions of the same major version, then a new major. */
+function findOffers(installed: InstalledImage, remote: RemoteImage, now: number): Offer[] {
+  const tag = installed.tag!;
+  const versions = (tags: NewerTag[]): Candidate[] =>
+    tags.map(({ tag: latest, since }) => {
+      return { level: updateLevel(tag, latest), current: tag, latest, target: tagTarget(latest), since };
+    });
+  return [buildsAfter(installed, remote), versions(remote.minors), versions(remote.majors)].flatMap((candidates) =>
+    pickOffers(candidates, remote, now),
+  );
 }
 
 const OFFER_ORDER: OfferStatus[] = ["update", "waiting", "prerelease", "skipped"];
@@ -459,14 +518,14 @@ export function evaluateImage(
 }
 
 /**
- * The newer build of the tag a container already uses, which can be installed without changing a compose file.
- * Not ready means it is not old enough yet. Null when there is none, or the user does not want it.
+ * Newer builds of the tag a container already uses, which can be installed without changing a compose file. The one
+ * to install comes first. Not ready means it is not old enough yet.
  */
-export function newerBuild(installed: InstalledImage, offers: Offer[]) {
-  const offer = offers.find(({ level }) => level === "rebuild");
-  if (!offer || installed.image.includes("@")) return null;
-  const { status, target, latest } = offer;
-  return status === "update" || status === "waiting" ? { digest: target, latest, ready: status === "update" } : null;
+export function newerBuilds(installed: InstalledImage, offers: Offer[]) {
+  if (installed.image.includes("@")) return [];
+  return offers
+    .filter(({ level, status }) => level === "rebuild" && (status === "update" || status === "waiting"))
+    .map(({ status, target, latest }) => ({ digest: target, latest, ready: status === "update" }));
 }
 
 /** How an update reads in lists and messages: "1.27 → 1.29", or a new build when the version is the same. */

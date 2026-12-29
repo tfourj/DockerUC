@@ -31,10 +31,12 @@ imageRoutes.post("/check", async (c) => {
 const findService = (id: string) => serviceRows().find((row) => row.container.id === id);
 
 /** Installs the newer build of a service now, even if it is not old enough for an automatic update. */
-imageRoutes.post("/:id/update", (c) => {
+imageRoutes.post("/:id/update", async (c) => {
+  const body = await parseBody(c, z.object({ digest: z.string().max(100).optional() }));
+  if (body instanceof Response) return body;
   const row = findService(c.req.param("id"));
   if (!row) return c.json({ error: "not found" }, 404);
-  const error = startUpdate(row);
+  const error = startUpdate(row, body.digest ? { digest: body.digest } : undefined);
   return error ? c.json({ error }, 409) : c.json({ ok: true });
 });
 

@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type { BackupImage, BackupMode, BackupSource, BackupStatus, VerifyResult } from "../../shared/backups";
-import type { NewerTag, TagPolicy } from "../../shared/images";
+import type { NewerTag, PastBuild, TagPolicy } from "../../shared/images";
 
 const now = sql`(unixepoch() * 1000)`;
 const ts = () => integer({ mode: "timestamp_ms" });
@@ -330,10 +330,14 @@ export const images = sqliteTable("images", {
   digest: text(),
   version: text(),
   createdAt: ts(),
-  /** The newer version tags that the settings of its services allow, with their build date in milliseconds. */
+  /** Newer version tags that the settings of its services allow, down to one that is old enough. */
   newer: text({ mode: "json" }).$type<NewerTag[]>().notNull().default([]),
   /** When the tag was seen to move to `digest`, or its build date at the first check. */
   digestSince: ts(),
+  /** Last check that found the tag at `digest`. */
+  digestSeenAt: ts(),
+  /** Builds the tag pointed at before, newest first. */
+  builds: text({ mode: "json" }).$type<PastBuild[]>().notNull().default([]),
   checkedAt: ts(),
   error: text(),
   failures: integer().notNull().default(0),

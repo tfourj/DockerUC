@@ -147,6 +147,44 @@ describe("container updates", () => {
     expect((await imageRoutes.request("/x/reset", { method: "POST" })).status).toBe(404);
   });
 
+  describe("with a build before the newest one", () => {
+    const LATEST = digest("d");
+    const past = (char: string, days: number) => {
+      const since = Date.now() - days * DAY;
+      return { digest: digest(char), version: null, createdAt: since, since, seenAt: since + DAY * 0.9 };
+    };
+    beforeEach(() => {
+      const builds = [past("c", 1.5), past("b", 2.5), past("a", 3.5)];
+      offer({ digest: LATEST, digestSince: new Date(), builds });
+    });
+
+    test("installs the newest that is old enough, and the newest by hand", () => {
+      auto(true);
+      runAutoUpdates();
+      const command = agent.receive();
+      expect(command.payload).toMatchObject({ digest: NEWER });
+      // The agent installs it, although the tag is further already.
+      report(item({ digests: [NEWER] }));
+      agent.send({ type: "ack", id: command.id, ok: true });
+      runAutoUpdates();
+      expect(sent()).toHaveLength(1);
+      expect(listImages(serverId)[0]).toMatchObject({ status: "waiting", target: LATEST });
+      expect(startUpdate(row(), { digest: NEW })).toContain("not offered");
+      expect(startUpdate(row(), { digest: LATEST })).toBeNull();
+      expect(agent.receive().payload).toMatchObject({ digest: LATEST });
+    });
+
+    test("does not install one from before a rollback by itself", () => {
+      auto(true);
+      own({ status: "rolled_back", target: LATEST });
+      runAutoUpdates();
+      expect(sent()).toHaveLength(0);
+      own({ status: "rolled_back", target: NEW });
+      runAutoUpdates();
+      expect(sent()).toHaveLength(1);
+    });
+  });
+
   test("changing the version needs an agent that can do it", () => {
     agent.end();
     connect(true, false);

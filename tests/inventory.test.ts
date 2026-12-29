@@ -10,11 +10,11 @@ import { notifyDueUpdates, notifyUpdates, UPDATES_MAX_MS, UPDATES_QUIET_MS } fro
 import { saveServiceUpdate } from "../src/server/images/updates";
 import { imageRows, listImages } from "../src/server/images/view";
 import { updatesPerDay } from "../src/server/routes/overview";
-import type { RegistryClient } from "../src/server/registry/client";
+import { RegistryError, type RegistryClient } from "../src/server/registry/client";
 import { updateSettings } from "../src/server/settings";
 import type { InventoryItem } from "../src/shared/images";
 
-const need = (policy: Need["policy"]): Need[] => [{ policy, prereleases: false }];
+const need = (policy: Need["policy"]): Need[] => [{ policy, prereleases: false, minAgeMinutes: 0 }];
 const newer = (...tags: string[]) => tags.map((tag) => ({ tag, since: null }));
 const OLD = `sha256:${"a".repeat(64)}`;
 const NEW = `sha256:${"b".repeat(64)}`;
@@ -325,6 +325,59 @@ describe("image checks", () => {
     expect((await lookUp(imageRows([KEY])[0]!, need("major"), fake(NEW))).digestSince).toEqual(built);
     const moved = await lookUp(imageRows([KEY])[0]!, need("major"), fake(`sha256:${"c".repeat(64)}`));
     expect(moved.digestSince!.getTime()).toBeGreaterThanOrEqual(start);
+  });
+
+  test("builds the tag leaves are remembered, until it goes back", async () => {
+    report([item()]);
+    const [A, B, C] = [OLD, NEW, `sha256:${"c".repeat(64)}`];
+    const gone = new Set<string>();
+    const look = async (digest: string) => {
+      const digests = async (_: unknown, ref: string) => {
+        if (gone.has(ref)) throw new RegistryError("not found", 404);
+        return ref.startsWith("sha256:") ? ref : digest;
+      };
+      const fake = { ...registry(digest), digest: digests } as unknown as RegistryClient;
+      const day = [{ ...need("major")[0]!, minAgeMinutes: 1440 }];
+      checked(await lookUp(imageRows([KEY])[0]!, day, fake));
+      return imageRows([KEY])[0]!;
+    };
+    const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3600_000);
+    await look(A);
+    checked({ digestSince: hoursAgo(80), digestSeenAt: hoursAgo(56) });
+    await look(B);
+    checked({ digestSince: hoursAgo(50), digestSeenAt: hoursAgo(26), version: "1.28.0" });
+    const row = await look(C);
+    expect(row.builds).toMatchObject([
+      { digest: B, version: "1.28.0" },
+      { digest: A },
+    ]);
+    expect(row.builds[0]!.seenAt - row.builds[0]!.since).toBeCloseTo(24 * 3600_000, -3);
+    updateSettings({ minAgeMinutes: 1440 });
+    const offers = () => listImages(serverId)[0]!.offers.map(({ target, status }) => [target, status]);
+    expect(offers()).toEqual([[B, "update"], [C, "waiting"]]);
+    gone.add(B);
+    await look(C);
+    expect(offers()).toEqual([[C, "waiting"]]);
+    // Going back takes back what came after, and keeps the age.
+    const back = await look(A);
+    expect(back.builds).toEqual([]);
+    expect(back.digestSince!.getTime()).toBeLessThan(hoursAgo(79).getTime());
+  });
+
+  test("reads newer versions down to one that is old enough", async () => {
+    report([item({ image: "nginx:1.27.3" })]);
+    const age: Record<string, number> = { "1.27.4": 90, "1.27.5": 50, "1.27.6": 1, "1.27.7": 0 };
+    const fake = {
+      digest: async (_: unknown, tag: string) => (tag in age ? tag : OLD),
+      meta: async (_: unknown, tag: string) => ({
+        ...{ labels: {}, env: {} },
+        createdAt: new Date(Date.now() - (age[tag] ?? 0) * 3600_000),
+      }),
+      tags: async () => ["1.27.3", ...Object.keys(age)],
+    } as unknown as RegistryClient;
+    const day = [{ ...need("major")[0]!, minAgeMinutes: 1440 }];
+    const { newer: found } = await lookUp(imageRows(["docker.io/library/nginx:1.27.3"])[0]!, day, fake);
+    expect(found.map(({ tag }) => tag)).toEqual(["1.27.7", "1.27.6", "1.27.5"]);
   });
 
   test("a waiting update is sent once it is old enough", () => {

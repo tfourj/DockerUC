@@ -36,8 +36,8 @@ export function settingsOf(update: ServiceUpdateRow | null, group: GroupRow | nu
   return { autoUpdate, backupMode, policy, minAgeMinutes, prereleases, ignored };
 }
 
-/** What versions to look for. */
-export type Need = { policy: TagPolicy; prereleases: boolean };
+/** What versions to look for, and how old one has to be. */
+export type Need = { policy: TagPolicy; prereleases: boolean; minAgeMinutes: number };
 
 /** What the services of each image need to know. Images that all their services ignore are left out. */
 export function imageNeeds(key?: string): Map<string, Need[]> {
@@ -53,15 +53,17 @@ export function imageNeeds(key?: string): Map<string, Need[]> {
     .leftJoin(settingsGroups, eq(settingsGroups.id, serviceUpdates.groupId))
     .where(key ? eq(containers.imageKey, key) : isNotNull(containers.imageKey))
     .all();
-  const { tagPolicy } = getSettings();
+  const defaults = getSettings();
   const needs = new Map<string, Need[]>();
   for (const { key, update, group } of rows) {
     const { ignored, prereleases, ...own } = settingsOf(update, group);
     if (ignored) continue;
-    const policy = own.policy ?? tagPolicy;
+    const policy = own.policy ?? defaults.tagPolicy;
+    const minAgeMinutes = own.minAgeMinutes ?? defaults.minAgeMinutes;
     const known = needs.get(key!) ?? [];
-    const same = known.some((need) => need.policy === policy && need.prereleases === prereleases);
-    needs.set(key!, same ? known : [...known, { policy, prereleases }]);
+    const same = known.find((need) => need.policy === policy && need.prereleases === prereleases);
+    if (same) same.minAgeMinutes = Math.max(same.minAgeMinutes, minAgeMinutes);
+    else needs.set(key!, [...known, { policy, prereleases, minAgeMinutes }]);
   }
   return needs;
 }
