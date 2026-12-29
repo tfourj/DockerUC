@@ -111,6 +111,10 @@ Newer versions are searched among tags of the same form, so `16.4-alpine` is com
 turns them off. The image menu changes it for one service. Tags without a version, like `latest`, are followed by
 digest; their version is read from the image, or from a version tag with the same digest.
 
+Some images state no version, for example development builds behind `latest`. They show their tag. Turn on **Show
+digests** in **Settings → General** to see the short digest instead, or **Show digest** in the image menu for one
+service.
+
 Newer version tags are only suggestions: they do not count as updates and are never installed automatically.
 `postgres:18.4-alpine` stays up to date while `18.7-alpine` and `19.0-alpine` are listed next to it, and each can be
 skipped. Use a tag that moves, like `18-alpine`, to get minor versions as updates. Suggestions are sent as **Version
@@ -142,8 +146,8 @@ Changes made in the image menu apply to that service on that server only.
 ### Groups
 
 Services in a group share their settings: automatic updates, backup before updates, update suggestions, minimum age,
-pre-releases and ignored updates. Add a group in **Settings → Groups** and pick its services, from any server. A service
-is in one group at most; **Group** in the image menu changes it.
+pre-releases, digests and ignored updates. Add a group in **Settings → Groups** and pick its services, from any
+server. A service is in one group at most; **Group** in the image menu changes it.
 
 Changing one of these settings in the image menu of a service in a group changes it for the whole group. Skipping an
 update still counts for that service only. A service that leaves its group gets the settings back it had before.
@@ -337,7 +341,8 @@ found for 5 minutes, 15 at most, and are then sent as one message for all server
 out. Turn off **Group updates in one notification** in **Settings → General** to get one for each image.
 
 The same update installed on several servers, and agents that connect, disconnect or update together, also share one
-message.
+message. An agent that runs as a container reports its update as **Image updated**; **Agent updated** is only sent to
+channels without that event.
 
 A failed image check is repeated after 15 minutes, 1 hour and 3 hours. Only after 4 failures in a row (**Failed checks
 before alert** in **Settings → General**) it is shown as failed and sent, as one message for all images affected.
