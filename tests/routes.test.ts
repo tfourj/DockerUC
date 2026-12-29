@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { db } from "../src/server/db/client";
 import { events, images, registries, servers } from "../src/server/db/schema";
 import { saveInventory } from "../src/server/images/inventory";
@@ -100,8 +101,18 @@ describe("api", () => {
     expect(list.images).toMatchObject([{ status: "ignored", serverName: "nas" }]);
 
     const overview = (await (await overviewRoutes.request("/")).json()) as { history: unknown[] };
-    expect(overview).toMatchObject({ counts: { services: 1, projects: 1 }, updates: [] });
+    expect(overview).toMatchObject({ counts: { services: 1, projects: 1 }, updates: [], waiting: { count: 0 } });
     expect(overview.history.length).toBe(30);
+
+    const key = listImages(id)[0]!.imageKey!;
+    const newer = { digest: `sha256:${"b".repeat(64)}`, digestSince: new Date(), checkedAt: new Date() };
+    db.update(images).set(newer).where(eq(images.key, key)).run();
+    await imageRoutes.request(`/${app}/settings`, json("PATCH", { ignored: false, minAgeMinutes: 60 }));
+    const readyAt = new Date(newer.digestSince.getTime() + 60 * 60_000).toISOString();
+    expect(await (await overviewRoutes.request("/")).json()).toMatchObject({
+      updates: [],
+      waiting: { count: 1, readyAt },
+    });
   });
 
   test("events of a server include those about several servers", async () => {

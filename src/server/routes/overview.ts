@@ -28,6 +28,8 @@ export function updatesPerDay(days: number, now = Date.now()) {
 
 overviewRoutes.get("/", (c) => {
   const images = listImages();
+  const waiting = images.filter((i) => i.status === "waiting");
+  const readyTimes = waiting.flatMap(({ readyAt }) => (readyAt ? [readyAt.getTime()] : []));
   const rows = db.select().from(servers).all().sort((a, b) => compareNames(a.name, b.name));
   const paired = new Set(db.select({ id: agents.serverId }).from(agents).all().map((agent) => agent.id));
   const since = new Date(Date.now() - DAY);
@@ -37,6 +39,8 @@ overviewRoutes.get("/", (c) => {
       return { id, name, online, dockerError, hasAgent: paired.has(id) };
     }),
     updates: images.filter((i) => i.status === "update"),
+    /** Services whose updates are not old enough yet, and when the first one is. */
+    waiting: { count: waiting.length, readyAt: readyTimes.length ? new Date(Math.min(...readyTimes)) : null },
     failed: images.filter((i) => i.status === "error"),
     counts: {
       services: images.length,
