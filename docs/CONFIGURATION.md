@@ -220,7 +220,7 @@ The dots in **Servers** show whether updates and backups are allowed on a machin
 If the backup before an update fails, nothing is updated. **Back up now** under **By hand** makes one at any time.
 
 By default containers keep running during a backup. SQLite databases are then copied with SQLite itself and checked, so
-they are safe to restore. This needs an agent newer than 0.3.2, and free space on the machine for the copies. A database
+they are safe to restore. This needs agent 0.4.0 or newer, and free space on the machine for the copies. A database
 that could not be copied this way is saved as it is and named under **Partly saved**.
 
 Other files are copied while they change, and a database like PostgreSQL may not start from such a copy. Use **Stop
@@ -236,7 +236,7 @@ of `.env`. The originals can only be [read on the machine](#read-a-saved-file) t
 not write them back, except for the version of an image. This needs agent 0.3.2 or newer.
 
 The folder icon shows the names and sizes of all saved files, folder by folder. Their content is never shown. This needs
-an agent newer than 0.3.2 when the backup is made.
+agent 0.4.0 or newer when the backup is made.
 
 **Verify** downloads a backup to DockerUC and checks that every part is there, unchanged and can be decrypted. It needs
 no agent and changes nothing. A damaged backup is also sent as **Backup or restore failed**.
@@ -299,8 +299,8 @@ Steps that stop, start or restart need [container updates](#update-containers) t
 
 ### Choose files
 
-Scripts with `"on": "backup"` can leave out files with `exclude` and save more folders with `include`. This needs an agent
-newer than 0.3.2. A restore replaces whole volumes and folders, so files left out of them are gone after it.
+Scripts with `"on": "backup"` can leave out files with `exclude` and save more folders with `include`. This needs agent
+0.4.0 or newer. A restore replaces whole volumes and folders, so files left out of them are gone after it.
 
 Allow the folders for `include` on the machine first, since a restore also writes to them:
 
