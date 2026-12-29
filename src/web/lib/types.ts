@@ -1,4 +1,5 @@
-import type { BackupImage, BackupMode, BackupSource, BackupStatus, VerifyResult } from "@shared/backups";
+import type { BackupImage, BackupKind, BackupMode, BackupSource, BackupStatus } from "@shared/backups";
+import type { Retention, VerifyResult } from "@shared/backups";
 import type { CheckFailure, CheckReason } from "@shared/checks";
 import type { ChannelType } from "@shared/channels";
 import type { EventType, Severity } from "@shared/events";
@@ -153,8 +154,11 @@ export type Backup = {
   /** Names to show for the project and for the service its update is for. */
   name: string;
   updateName: string | null;
+  kind: BackupKind;
   status: BackupStatus;
   chunks: number;
+  /** None without a list of the files in it. */
+  indexChunks: number;
   size: number;
   stop: boolean;
   sources: BackupSource[];
@@ -184,6 +188,28 @@ export type BackupStorage = {
 };
 
 export type BackupsResponse = { backups: Backup[]; storage: BackupStorage | null };
+
+export type ScheduleSettings = Retention & {
+  enabled: boolean;
+  /** Time of day as HH:MM, in the timezone of the server. */
+  time: string;
+  stop: boolean;
+  folders: boolean;
+};
+
+export type BackupSchedule = ScheduleSettings & {
+  id: string;
+  serverId: string;
+  serverName: string;
+  project: string;
+  service: string;
+  name: string;
+  nextRunAt: string | null;
+  /** Why the backup that is due has not started yet. */
+  waiting: string | null;
+};
+
+export type SchedulesResponse = { schedules: BackupSchedule[]; timezone: string };
 
 export type Registry = {
   id: string;

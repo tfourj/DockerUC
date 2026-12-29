@@ -52,7 +52,7 @@ function StorageForm({ storage }: { storage: BackupStorage | null }) {
           <Field label="Bucket" htmlFor="storage-bucket">
             <Input {...text("bucket")} required />
           </Field>
-          <Field label="Keep per project" htmlFor="storage-keep" help="Backups made by hand stay until you delete them">
+          <Field label="Keep per project" htmlFor="storage-keep" help="For backups before updates">
             <NumberInput
               id="storage-keep"
               min={1}
