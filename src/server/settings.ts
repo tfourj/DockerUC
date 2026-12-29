@@ -56,3 +56,6 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
   cache = next;
   return next;
 }
+
+/** The timezone for schedules and notifications. Undefined is the one of the process. */
+export const serverTimeZone = () => getSettings().time.timezone ?? (process.env.TZ || undefined);

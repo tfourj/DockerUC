@@ -1,12 +1,11 @@
-import { getSettings } from "../settings";
+import { getSettings, serverTimeZone } from "../settings";
 import { TEMPLATE_VARIABLES, type EventType } from "../../shared/events";
 import type { TemplateVars } from "../../shared/templates";
 import { formatEventTime } from "../../shared/time";
 
 /** Event time in the chosen timezone and clock, falling back to `TZ`. */
 export function formatTime(date: Date): string {
-  const { timezone, timeFormat } = getSettings().time;
-  return formatEventTime(date, timezone ?? (process.env.TZ || undefined), timeFormat);
+  return formatEventTime(date, serverTimeZone(), getSettings().time.timeFormat);
 }
 
 export type TemplateEvent = {
