@@ -15,6 +15,13 @@
 > [!NOTE]
 > This app was developed using AI tools.
 
+## Screenshots
+
+| | |
+| --- | --- |
+| ![Images of a server with their updates](docs/assets/screenshots/images.webp) | ![Daily backups](docs/assets/screenshots/backups.webp) |
+| ![Files in a backup](docs/assets/screenshots/backup-files.webp) | ![Script around an update](docs/assets/screenshots/script.webp) |
+
 ## Features
 
 - All servers, Compose projects and services in one place
