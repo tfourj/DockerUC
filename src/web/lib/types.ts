@@ -234,6 +234,8 @@ export type Channel = {
 export type Overview = {
   servers: { id: string; name: string; online: boolean; hasAgent: boolean; dockerError: string | null }[];
   updates: ImageItem[];
+  /** Services whose updates are not old enough yet, and when the first one is. */
+  waiting: { count: number; readyAt: string | null };
   failed: ImageItem[];
   counts: { services: number; projects: number; eventsToday: number };
   history: { day: number; updates: number }[];

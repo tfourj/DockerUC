@@ -10,6 +10,7 @@ import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/componen
 import { Skeleton } from "@/components/ui/skeleton";
 import { UpdatesChart } from "@/components/UpdatesChart";
 import { api } from "@/lib/api";
+import { formatDateTime, timeAgo } from "@/lib/format";
 import { latestLabel, LEVEL_LABELS } from "@/lib/images";
 import type { ImageItem, Overview } from "@/lib/types";
 
@@ -52,6 +53,19 @@ function UpdateRow({ image }: { image: ImageItem }) {
   );
 }
 
+function WaitingHint({ waiting: { count, readyAt } }: Pick<Overview, "waiting">) {
+  if (!count) return null;
+  return (
+    <Link
+      to="/images?status=waiting"
+      className="hover:text-foreground hover:underline"
+      title={readyAt ? `Next one is old enough ${formatDateTime(readyAt)}` : undefined}
+    >
+      {count} waiting{readyAt && `, next ${timeAgo(readyAt)}`}
+    </Link>
+  );
+}
+
 const MAX_UPDATES = 12;
 
 export function DashboardPage() {
@@ -71,7 +85,7 @@ export function DashboardPage() {
     );
   }
 
-  const { counts, servers, updates } = data;
+  const { counts, servers, updates, waiting } = data;
   if (servers.length === 0) {
     return (
       <EmptyState icon={Server} title="No servers yet">
@@ -90,6 +104,7 @@ export function DashboardPage() {
         <StatCard
           label="Updates"
           value={updates.length}
+          hint={waiting.count > 0 && <WaitingHint waiting={waiting} />}
           icon={CircleArrowUp}
           tone={updates.length ? "info" : "success"}
         />
@@ -134,7 +149,11 @@ export function DashboardPage() {
             </CardAction>
           </CardHeader>
           <CardContent>
-            {updates.length === 0 && <p className="text-muted-foreground text-sm">Everything is up to date</p>}
+            {updates.length === 0 && (
+              <p className="text-muted-foreground text-sm">
+                {waiting.count ? "No update is old enough yet" : "Everything is up to date"}
+              </p>
+            )}
             <div className="divide-y">
               {updates.slice(0, MAX_UPDATES).map((image) => (
                 <UpdateRow key={image.id} image={image} />

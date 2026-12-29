@@ -117,7 +117,7 @@ suggestion**, which each channel can turn off.
 
 **Minimum age** in **Settings → General** (1 day by default) holds back an update until it is that old, in minutes,
 hours or days. The image menu changes it for one service. For moving tags like `latest`, the age counts from when
-DockerUC saw the tag move.
+DockerUC saw the tag move. **Dashboard** shows how many services wait for an update.
 
 Each release waits on its own. When the newest one is too young, the newest one before it that is old enough is offered
 and installed, so images with frequent releases still get updates. For a moving tag, DockerUC remembers the builds it
