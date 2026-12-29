@@ -290,6 +290,8 @@ export const backups = sqliteTable(
     path: text().notNull(),
     /** Objects in that folder. While it runs, as many as could be there. */
     chunks: integer().notNull().default(0),
+    /** Objects after those that hold the list of its files. None from agents that do not send it. */
+    indexChunks: integer().notNull().default(0),
     /** Stored size in bytes. */
     size: integer().notNull().default(0),
     /** The containers were stopped meanwhile. */
@@ -301,8 +303,10 @@ export const backups = sqliteTable(
     files: text({ mode: "json" }).$type<string[]>().notNull().default([]),
     /** Builds the services ran, which a restore brings back. */
     images: text({ mode: "json" }).$type<BackupImage[]>().notNull(),
-    /** The update that waits for this backup, null when it was made by hand. */
+    /** The update that waits for this backup. */
     update: text({ mode: "json" }).$type<{ service: string; image: string; digest: string; tag?: string } | null>(),
+    /** Made by the daily schedule of its project. */
+    scheduled: bool().notNull().default(false),
     error: text(),
     createdAt: ts().notNull().default(now),
     /** Last sign of progress. */
@@ -318,6 +322,37 @@ export const backups = sqliteTable(
     unpackedSize: integer(),
   },
   (t) => [index("backups_server_idx").on(t.serverId, t.project)],
+);
+
+/** Daily backups of a Compose project, or of one container without Compose. */
+export const backupSchedules = sqliteTable(
+  "backup_schedules",
+  {
+    id: uuid(),
+    serverId: text()
+      .notNull()
+      .references(() => servers.id, { onDelete: "cascade" }),
+    project: text().notNull(),
+    /** Only set without Compose. */
+    service: text().notNull(),
+    enabled: bool().notNull().default(true),
+    /** Time of day as HH:MM, in the timezone of the settings. */
+    time: text().notNull(),
+    stop: bool().notNull(),
+    folders: bool().notNull(),
+    keepLast: integer().notNull(),
+    keepDaily: integer().notNull(),
+    keepWeekly: integer().notNull(),
+    keepMonthly: integer().notNull(),
+    /** Runs planned up to this time are done or no longer wanted. */
+    handledAt: ts().notNull().default(now),
+    /** Why the run that is due could not start yet. */
+    error: text(),
+    /** That was notified, so it is sent once. */
+    notified: bool().notNull().default(false),
+    createdAt: ts().notNull().default(now),
+  },
+  (t) => [uniqueIndex("backup_schedules_scope_idx").on(t.serverId, t.project, t.service)],
 );
 
 /** What the registry offers for an image tag, shared by every server that uses it. */
