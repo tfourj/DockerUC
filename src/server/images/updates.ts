@@ -47,11 +47,11 @@ function sendUpdate(agentId: string, id: ServiceId, { image, digest, tag }: Inst
 function copySettings(row: ServiceRow, tag: string) {
   const ref = parseImageRef(row.container.image);
   if (!ref || !row.image) return;
-  const { registry, repository, policy, prereleases, minAgeDays } = row.image;
-  if (!policy && !prereleases && minAgeDays === null) return;
+  const { registry, repository, policy, prereleases, minAgeMinutes } = row.image;
+  if (!policy && !prereleases && minAgeMinutes === null) return;
   const key = imageKey({ ...ref, tag })!;
   db.insert(images)
-    .values({ key, registry, repository, tag, policy, prereleases, minAgeDays })
+    .values({ key, registry, repository, tag, policy, prereleases, minAgeMinutes })
     .onConflictDoNothing()
     .run();
 }

@@ -4,8 +4,9 @@ import { Eye, EyeOff, RefreshCw } from "lucide-react";
 import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { DEFAULT_TEMPLATE, EVENT_LABELS, EVENT_TYPES, TEMPLATE_VARIABLES, type EventType } from "@shared/events";
-import { MAX_AGE_DAYS, TAG_POLICIES, TAG_POLICY_LABELS, type TagPolicy } from "@shared/images";
+import { TAG_POLICIES, TAG_POLICY_LABELS, type TagPolicy } from "@shared/images";
 import { matchTemplatePreset, TEMPLATE_PRESETS } from "@shared/template-presets";
+import { AgeInput } from "@/components/AgeInput";
 import { Field, SwitchRow } from "@/components/common";
 import { TemplatePreview } from "@/components/TemplatePreview";
 import { TimeSettings } from "@/components/TimeSettings";
@@ -115,14 +116,9 @@ function GeneralTab({ data, onSave }: { data: SettingsResponse; onSave: (p: Part
               </SelectContent>
             </Select>
           </Field>
-          <NumberField
-            label="Minimum age (days)"
-            help="Restarts when a newer release comes out"
-            value={s.minAgeDays}
-            min={0}
-            max={MAX_AGE_DAYS}
-            onChange={(v) => setS({ ...s, minAgeDays: v })}
-          />
+          <Field label="Minimum age" htmlFor="min-age" help="Restarts when a newer release comes out">
+            <AgeInput id="min-age" value={s.minAgeMinutes} onChange={(v) => setS({ ...s, minAgeMinutes: v })} />
+          </Field>
           <NumberField
             label="Failed checks before alert"
             help="Failed checks are repeated after 15 minutes, 1 hour and 3 hours"

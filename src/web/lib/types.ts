@@ -98,7 +98,7 @@ export type ImageItem = {
   ignored: boolean;
   prereleases: boolean;
   /** Null uses the setting. */
-  minAgeDays: number | null;
+  minAgeMinutes: number | null;
   /** The agent may replace containers. */
   canUpdate: boolean;
   /** Newer build of the same tag that can be installed. Not ready means it is not old enough yet. */
@@ -225,7 +225,7 @@ export type AppSettings = {
   agentUpdateCheckMinutes: number;
   imageCheckMinutes: number;
   tagPolicy: TagPolicy;
-  minAgeDays: number;
+  minAgeMinutes: number;
   failedChecksBeforeAlert: number;
   groupUpdates: boolean;
   coolifyNames: boolean;

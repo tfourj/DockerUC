@@ -331,7 +331,7 @@ export const images = sqliteTable("images", {
   skipped: text({ mode: "json" }).$type<string[]>().notNull().default([]),
   prereleases: bool().notNull().default(false),
   /** Null uses the default from the settings. */
-  minAgeDays: integer(),
+  minAgeMinutes: integer(),
 });
 
 /** Sign-in for private registries. */

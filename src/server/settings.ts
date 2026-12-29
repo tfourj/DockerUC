@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db/client";
 import { settings } from "./db/schema";
-import { MAX_AGE_DAYS, TAG_POLICIES } from "../shared/images";
+import { MAX_AGE_MINUTES, TAG_POLICIES } from "../shared/images";
 import { DEFAULT_TIME_PREFERENCES, TIME_FORMATS, TIME_STYLES, isValidTimeZone } from "../shared/time";
 
 export const appSettingsSchema = z.object({
@@ -11,8 +11,8 @@ export const appSettingsSchema = z.object({
   imageCheckMinutes: z.number().int().min(15).max(10_080).default(360),
   /** Which newer version tags count, unless an image overrides it. */
   tagPolicy: z.enum(TAG_POLICIES).default("major"),
-  /** Days without a newer release before an update is reported, unless an image overrides it. */
-  minAgeDays: z.number().int().min(0).max(MAX_AGE_DAYS).default(1),
+  /** Minutes without a newer release before an update is reported, unless an image overrides it. */
+  minAgeMinutes: z.number().int().min(0).max(MAX_AGE_MINUTES).default(1440),
   /** Failed checks in a row before an image counts as failing and is notified. */
   failedChecksBeforeAlert: z.number().int().min(1).max(20).default(4),
   /** One notification for all updates instead of one per image. */

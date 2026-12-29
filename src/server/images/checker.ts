@@ -262,7 +262,7 @@ export function pruneImages() {
     .from(images)
     .all()
     .filter((row) => !used.has(row.key) && !row.ignored && !row.policy && !row.skipped.length)
-    .filter((row) => !row.prereleases && row.minAgeDays === null)
+    .filter((row) => !row.prereleases && row.minAgeMinutes === null)
     .map((row) => row.key);
   if (unused.length) db.delete(images).where(inArray(images.key, unused)).run();
 }

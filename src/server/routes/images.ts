@@ -8,7 +8,7 @@ import { checkImages, checkProgress, tagDigest } from "../images/checker";
 import { saveServiceUpdate, startUpdate } from "../images/updates";
 import { imageRows, listImages, serviceRows, usedImageKeys } from "../images/view";
 import { BACKUP_MODES } from "../../shared/backups";
-import { MAX_AGE_DAYS, TAG_POLICIES } from "../../shared/images";
+import { MAX_AGE_MINUTES, TAG_POLICIES } from "../../shared/images";
 import { errorMessage, parseBody } from "./util";
 
 export const imageRoutes = new Hono();
@@ -37,7 +37,7 @@ const settingsSchema = z.object({
   ignored: z.boolean().optional(),
   skip: z.object({ target: z.string().min(1).max(200), skipped: z.boolean() }).optional(),
   prereleases: z.boolean().optional(),
-  minAgeDays: z.number().int().min(0).max(MAX_AGE_DAYS).nullable().optional(),
+  minAgeMinutes: z.number().int().min(0).max(MAX_AGE_MINUTES).nullable().optional(),
 });
 
 /** How one image is checked, on every server that uses it. */

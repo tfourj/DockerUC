@@ -321,7 +321,7 @@ describe("image checks", () => {
   });
 
   test("a waiting update is sent once it is old enough", () => {
-    updateSettings({ minAgeDays: 1 });
+    updateSettings({ minAgeMinutes: 1440 });
     report([item()]);
     checked({ digest: NEW, version: "1.29.0", digestSince: new Date() });
     notifyUpdates();

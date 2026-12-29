@@ -5,7 +5,7 @@ import { patchSchema } from "../src/server/routes/util";
 describe("settings", () => {
   test("defaults", () => {
     expect(getSettings().agentUpdateCheckMinutes).toBe(15);
-    expect(getSettings()).toMatchObject({ imageCheckMinutes: 360, tagPolicy: "major", minAgeDays: 1, groupUpdates: true });
+    expect(getSettings()).toMatchObject({ imageCheckMinutes: 360, tagPolicy: "major", minAgeMinutes: 1440, groupUpdates: true });
     expect(getSettings().time.timezone).toBeNull();
   });
 

@@ -130,7 +130,7 @@ describe("update decision", () => {
     prereleases: false,
     digestSince: null,
     newestSince: null,
-    minAgeDays: 1,
+    minAgeMinutes: 1440,
   };
 
   test("current, newer tag and rebuilt tag", () => {
@@ -156,7 +156,7 @@ describe("update decision", () => {
     const waiting = evaluateImage(installed, tag, now);
     expect(waiting).toMatchObject({ status: "waiting", latest: "1.29.0", readyAt: new Date(now + 4 * 3600_000) });
     expect(evaluateImage(installed, { ...tag, newestSince: hoursAgo(25) }, now).status).toBe("suggestion");
-    expect(evaluateImage(installed, { ...tag, minAgeDays: 0 }, now).status).toBe("suggestion");
+    expect(evaluateImage(installed, { ...tag, minAgeMinutes: 0 }, now).status).toBe("suggestion");
     const rebuild = { ...remote, digest: NEWER, digestSince: hoursAgo(1) };
     expect(evaluateImage(installed, rebuild, now).status).toBe("waiting");
   });
@@ -186,7 +186,7 @@ describe("update decision", () => {
     expect(evaluateImage(forgejo, { ...major, skipped: ["tag:17"] }).status).toBe("skipped");
     expect(evaluateImage(forgejo, { ...major, skipped: [NEWER], digest: NEWER }).status).toBe("suggestion");
     expect(evaluateImage(forgejo, { ...major, failing: true }).status).toBe("error");
-    const young = { ...major, majorSince: new Date(), minAgeDays: 1 };
+    const young = { ...major, majorSince: new Date(), minAgeMinutes: 1440 };
     expect(evaluateImage(forgejo, young).status).toBe("waiting");
     expect(evaluateImage(forgejo, { ...young, digest: NEWER }).status).toBe("update");
     const all = evaluateImage(installed, { ...major, newestTag: "1.29.0", digest: NEWER });

@@ -19,11 +19,11 @@ export function isUpdating(update: ServiceUpdateRow | null, now = Date.now()): b
 }
 
 function remoteOf(image: ImageRow | null) {
-  const { minAgeDays, failedChecksBeforeAlert } = getSettings();
+  const { minAgeMinutes, failedChecksBeforeAlert } = getSettings();
   return (
     image && {
       ...image,
-      minAgeDays: image.minAgeDays ?? minAgeDays,
+      minAgeMinutes: image.minAgeMinutes ?? minAgeMinutes,
       failing: image.failures >= failedChecksBeforeAlert,
     }
   );
@@ -90,7 +90,7 @@ function serialize(row: ServiceRow, busy: ReturnType<typeof busyProjects>) {
     policy: image?.policy ?? null,
     ignored: image?.ignored ?? false,
     prereleases: image?.prereleases ?? false,
-    minAgeDays: image?.minAgeDays ?? null,
+    minAgeMinutes: image?.minAgeMinutes ?? null,
     ...plan,
     canUpdate: agent?.canUpdate ?? false,
     autoUpdate: update?.autoUpdate ?? null,

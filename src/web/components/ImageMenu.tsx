@@ -20,7 +20,8 @@ import {
 import { toast } from "sonner";
 import { BACKUP_MODE_LABELS, BACKUP_MODES, type BackupMode } from "@shared/backups";
 import { imagePattern } from "@shared/exclude";
-import { TAG_POLICIES, TAG_POLICY_LABELS, parseTag, type TagPolicy } from "@shared/images";
+import { ageLabel, TAG_POLICIES, TAG_POLICY_LABELS, parseTag, type TagPolicy } from "@shared/images";
+import { AgeDialog } from "@/components/AgeDialog";
 import { ConfirmAction } from "@/components/confirm";
 import { Button } from "@/components/ui/button";
 import {
@@ -44,10 +45,19 @@ import type { ImageItem, ImageOffer } from "@/lib/types";
 /** Radio value for "use the setting". Radix does not allow an empty value. */
 const DEFAULT = "default";
 
-const AGES = [0, 1, 3, 7, 14, 30];
-const ageLabel = (days: number) => (days === 0 ? "None" : `${days} ${days === 1 ? "day" : "days"}`);
+/** Radio value that opens the dialog for any other age. */
+const CUSTOM = "custom";
 
-type ImageSettings = Partial<Pick<ImageItem, "policy" | "ignored" | "prereleases" | "minAgeDays">> & {
+/** Minimum ages to pick from, in minutes. */
+const AGES = [0, 30, 60, 360, 720, 1440, 3 * 1440, 7 * 1440, 14 * 1440, 30 * 1440];
+
+/** The usual ages, and the one in use when it is another. */
+function ageOptions(current: number | null): [string, string][] {
+  const ages = current === null || AGES.includes(current) ? AGES : [...AGES, current].sort((a, b) => a - b);
+  return [...ages.map((age): [string, string] => [String(age), ageLabel(age)]), [CUSTOM, "Custom..."]];
+}
+
+type ImageSettings = Partial<Pick<ImageItem, "policy" | "ignored" | "prereleases" | "minAgeMinutes">> & {
   skip?: { target: string; skipped: boolean };
 };
 
@@ -199,6 +209,7 @@ export function ImageMenu({ image }: { image: ImageItem }) {
     invalidate,
   });
   const [open, setOpen] = useState(false);
+  const [customAge, setCustomAge] = useState(false);
   const canSkip = image.offers.filter((offer) => offer.status !== "prerelease");
   const hasLinks = image.registryUrl || image.sourceUrl;
   const exclude = useAction(
@@ -207,112 +218,126 @@ export function ImageMenu({ image }: { image: ImageItem }) {
   );
 
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="size-8" aria-label={`Actions for ${image.serviceName}`}>
-          <MoreHorizontal />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
-        {image.build && (
-          <DropdownMenuItem onClick={() => update.mutate(undefined)} disabled={image.updating || !!image.busy}>
-            <CircleArrowUp />
-            {image.versions.length ? `Install new build of ${image.tag}` : "Update now"}
-          </DropdownMenuItem>
-        )}
-        {image.versions.map((version) => (
-          <VersionItem key={version} image={image} version={version} onClosed={() => setOpen(false)} />
-        ))}
-        {(image.build || image.versions.length > 0) && image.canControl && <DropdownMenuSeparator />}
-        {image.canControl && <ControlItems image={image} />}
-        {(image.build || image.canControl) && <DropdownMenuSeparator />}
-        {key && image.canUpdate && (
-          <>
-            <ChoiceMenu
-              icon={Repeat}
-              label={`Auto-update on ${image.serverName}`}
-              value={image.autoUpdate === null ? null : image.autoUpdate ? "on" : "off"}
-              options={[["on", "On"], ["off", "Off"]]}
-              onChange={(value) => autoUpdate.mutate(value === null ? null : value === "on")}
-            />
-            {(image.canBackup || image.backupMode) && (
+    <>
+      <DropdownMenu open={open} onOpenChange={setOpen}>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon" className="size-8" aria-label={`Actions for ${image.serviceName}`}>
+            <MoreHorizontal />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-56">
+          {image.build && (
+            <DropdownMenuItem onClick={() => update.mutate(undefined)} disabled={image.updating || !!image.busy}>
+              <CircleArrowUp />
+              {image.versions.length ? `Install new build of ${image.tag}` : "Update now"}
+            </DropdownMenuItem>
+          )}
+          {image.versions.map((version) => (
+            <VersionItem key={version} image={image} version={version} onClosed={() => setOpen(false)} />
+          ))}
+          {(image.build || image.versions.length > 0) && image.canControl && <DropdownMenuSeparator />}
+          {image.canControl && <ControlItems image={image} />}
+          {(image.build || image.canControl) && <DropdownMenuSeparator />}
+          {key && image.canUpdate && (
+            <>
               <ChoiceMenu
-                icon={Archive}
-                label="Back up first"
-                value={image.backupMode}
-                options={BACKUP_MODES.map((mode) => [mode, BACKUP_MODE_LABELS[mode]])}
-                onChange={(mode) => backupMode.mutate(mode as BackupMode | null)}
+                icon={Repeat}
+                label={`Auto-update on ${image.serverName}`}
+                value={image.autoUpdate === null ? null : image.autoUpdate ? "on" : "off"}
+                options={[["on", "On"], ["off", "Off"]]}
+                onChange={(value) => autoUpdate.mutate(value === null ? null : value === "on")}
               />
-            )}
-            <DropdownMenuSeparator />
-          </>
-        )}
-        {key && (
-          <>
-            <DropdownMenuItem onClick={() => check.mutate(undefined)} disabled={image.ignored}>
-              <RefreshCw />
-              Check now
-            </DropdownMenuItem>
-            {canSkip.map((offer) => (
-              <SkipItem
-                key={offer.target}
-                offer={offer}
-                onSkip={(skipped) => change.mutate({ skip: { target: offer.target, skipped } })}
-              />
-            ))}
-            <DropdownMenuItem onClick={() => change.mutate({ ignored: !image.ignored })}>
-              <BellOff />
-              {image.ignored ? "Stop ignoring" : "Ignore updates"}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            {image.tag && parseTag(image.tag) && (
-              <ChoiceMenu
-                icon={Tag}
-                label="Allowed updates"
-                value={image.policy}
-                options={TAG_POLICIES.map((policy) => [policy, TAG_POLICY_LABELS[policy]])}
-                onChange={(policy) => change.mutate({ policy: policy as TagPolicy | null })}
-              />
-            )}
-            <ChoiceMenu
-              icon={Clock}
-              label="Minimum age"
-              value={image.minAgeDays === null ? null : String(image.minAgeDays)}
-              options={AGES.map((days) => [String(days), ageLabel(days)])}
-              onChange={(days) => change.mutate({ minAgeDays: days === null ? null : Number(days) })}
-            />
-            <DropdownMenuCheckboxItem
-              checked={image.prereleases}
-              onCheckedChange={(checked) => change.mutate({ prereleases: checked === true })}
-            >
-              Include pre-releases
-            </DropdownMenuCheckboxItem>
-          </>
-        )}
-        {key && <DropdownMenuSeparator />}
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger>
-            <EyeOff />
-            Exclude on {image.serverName}
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent>
-            <DropdownMenuItem onClick={() => exclude.mutate({ containers: [image.container] })}>
-              This container
-            </DropdownMenuItem>
-            {image.project && (
-              <DropdownMenuItem onClick={() => exclude.mutate({ containers: [image.project] })}>
-                Project {image.projectName}
+              {(image.canBackup || image.backupMode) && (
+                <ChoiceMenu
+                  icon={Archive}
+                  label="Back up first"
+                  value={image.backupMode}
+                  options={BACKUP_MODES.map((mode) => [mode, BACKUP_MODE_LABELS[mode]])}
+                  onChange={(mode) => backupMode.mutate(mode as BackupMode | null)}
+                />
+              )}
+              <DropdownMenuSeparator />
+            </>
+          )}
+          {key && (
+            <>
+              <DropdownMenuItem onClick={() => check.mutate(undefined)} disabled={image.ignored}>
+                <RefreshCw />
+                Check now
               </DropdownMenuItem>
-            )}
-            <DropdownMenuItem onClick={() => exclude.mutate({ images: [imagePattern(image.image)] })}>
-              Image {imagePattern(image.image)}
-            </DropdownMenuItem>
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-        {hasLinks && <DropdownMenuSeparator />}
-        {image.registryUrl && <LinkItem href={image.registryUrl} icon={ExternalLink} label="Open registry" />}
-        {image.sourceUrl && <LinkItem href={image.sourceUrl} icon={Code} label="Open source" />}
-      </DropdownMenuContent>
-    </DropdownMenu>
+              {canSkip.map((offer) => (
+                <SkipItem
+                  key={offer.target}
+                  offer={offer}
+                  onSkip={(skipped) => change.mutate({ skip: { target: offer.target, skipped } })}
+                />
+              ))}
+              <DropdownMenuItem onClick={() => change.mutate({ ignored: !image.ignored })}>
+                <BellOff />
+                {image.ignored ? "Stop ignoring" : "Ignore updates"}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              {image.tag && parseTag(image.tag) && (
+                <ChoiceMenu
+                  icon={Tag}
+                  label="Allowed updates"
+                  value={image.policy}
+                  options={TAG_POLICIES.map((policy) => [policy, TAG_POLICY_LABELS[policy]])}
+                  onChange={(policy) => change.mutate({ policy: policy as TagPolicy | null })}
+                />
+              )}
+              <ChoiceMenu
+                icon={Clock}
+                label="Minimum age"
+                value={image.minAgeMinutes === null ? null : String(image.minAgeMinutes)}
+                options={ageOptions(image.minAgeMinutes)}
+                onChange={(age) => {
+                  // Later, or the key that picked it would also submit the dialog.
+                if (age === CUSTOM) setTimeout(() => setCustomAge(true));
+                  else change.mutate({ minAgeMinutes: age === null ? null : Number(age) });
+                }}
+              />
+              <DropdownMenuCheckboxItem
+                checked={image.prereleases}
+                onCheckedChange={(checked) => change.mutate({ prereleases: checked === true })}
+              >
+                Include pre-releases
+              </DropdownMenuCheckboxItem>
+            </>
+          )}
+          {key && <DropdownMenuSeparator />}
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <EyeOff />
+              Exclude on {image.serverName}
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              <DropdownMenuItem onClick={() => exclude.mutate({ containers: [image.container] })}>
+                This container
+              </DropdownMenuItem>
+              {image.project && (
+                <DropdownMenuItem onClick={() => exclude.mutate({ containers: [image.project] })}>
+                  Project {image.projectName}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem onClick={() => exclude.mutate({ images: [imagePattern(image.image)] })}>
+                Image {imagePattern(image.image)}
+              </DropdownMenuItem>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+          {hasLinks && <DropdownMenuSeparator />}
+          {image.registryUrl && <LinkItem href={image.registryUrl} icon={ExternalLink} label="Open registry" />}
+          {image.sourceUrl && <LinkItem href={image.sourceUrl} icon={Code} label="Open source" />}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {customAge && (
+        <AgeDialog
+          name={image.image}
+          value={image.minAgeMinutes ?? 1440}
+          onSave={(minAgeMinutes) => change.mutate({ minAgeMinutes })}
+          onClose={() => setCustomAge(false)}
+        />
+      )}
+    </>
   );
 }

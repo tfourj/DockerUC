@@ -314,8 +314,8 @@ export type RemoteImage = {
   digestSince: Date | null;
   newestSince: Date | null;
   majorSince: Date | null;
-  /** Days without a newer release before an update is reported. */
-  minAgeDays: number;
+  /** Minutes without a newer release before an update is reported. */
+  minAgeMinutes: number;
 };
 
 /** waiting: not old enough yet. prerelease: the tag moved to a pre-release. */
@@ -347,8 +347,26 @@ export type ImageStatus =
   | "unknown"
   | "error";
 
-const DAY = 86_400_000;
-export const MAX_AGE_DAYS = 90;
+const MINUTE = 60_000;
+
+/** Units a minimum age can be given in, in minutes. */
+export const AGE_UNITS = { minutes: 1, hours: 60, days: 1440 } as const;
+export type AgeUnit = keyof typeof AGE_UNITS;
+export const MAX_AGE_MINUTES = 90 * AGE_UNITS.days;
+
+/** The largest unit that gives a whole number. */
+export function ageUnit(minutes: number): AgeUnit {
+  if (minutes % AGE_UNITS.days === 0) return "days";
+  return minutes % AGE_UNITS.hours === 0 ? "hours" : "minutes";
+}
+
+/** "1 day", "12 hours" or "None". */
+export function ageLabel(minutes: number): string {
+  if (!minutes) return "None";
+  const unit = ageUnit(minutes);
+  const amount = minutes / AGE_UNITS[unit];
+  return `${amount} ${amount === 1 ? unit.slice(0, -1) : unit}`;
+}
 
 /** The offer that matters most and the resulting status. `offers` has all of them. */
 export type Evaluation = Omit<Offer, "status" | "level" | "target"> & {
@@ -367,7 +385,7 @@ export const isSuggestion = ({ level }: Pick<Offer, "level">) => level !== "rebu
 function findOffers(installed: InstalledImage, remote: RemoteImage, now: number): Offer[] {
   const offers: Offer[] = [];
   const add = (offer: Omit<Offer, "status" | "readyAt">, since: Date | null) => {
-    const readyAt = since && new Date(since.getTime() + remote.minAgeDays * DAY);
+    const readyAt = since && new Date(since.getTime() + remote.minAgeMinutes * MINUTE);
     if (remote.skipped.includes(offer.target)) offers.push({ ...offer, status: "skipped", readyAt: null });
     else if (readyAt && readyAt.getTime() > now) offers.push({ ...offer, status: "waiting", readyAt });
     else offers.push({ ...offer, status: "update", readyAt: null });

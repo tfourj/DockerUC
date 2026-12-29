@@ -113,17 +113,17 @@ describe("container updates", () => {
 
   test("installs a newer version by hand and keeps the settings of the image", () => {
     const version = { tag: "2.0", digest: NEWER };
-    offer({ digest: OLD, newestTag: "1.30", newestMajor: "2.0", minAgeDays: 7 });
+    offer({ digest: OLD, newestTag: "1.30", newestMajor: "2.0", minAgeMinutes: 10_080 });
     expect(listImages(serverId)[0]!.versions).toEqual(["1.30", "2.0"]);
     expect(startUpdate(row(), { ...version, tag: "3.0" })).toContain("not offered");
     expect(startUpdate(row(), version)).toBeNull();
     const command = agent.receive();
     expect(command.payload).toMatchObject({ image: "nginx:1.29", digest: NEWER, tag: "2.0" });
     const copied = db.select().from(images).where(eq(images.key, "docker.io/library/nginx:2.0")).get();
-    expect(copied).toMatchObject({ minAgeDays: 7, tag: "2.0" });
+    expect(copied).toMatchObject({ minAgeMinutes: 10_080, tag: "2.0" });
     agent.send({ type: "ack", id: command.id, ok: false, error: "it stopped", result: { rolledBack: true } });
     expect(listImages(serverId)[0]).toMatchObject({ updateError: "it stopped", updating: false });
-    offer({ digest: NEW, minAgeDays: null });
+    offer({ digest: NEW, minAgeMinutes: null });
     auto(true);
     runAutoUpdates();
     expect(sent()[1]!.payload).toEqual({ project: "web", service: "nginx", image: "nginx:1.29", digest: NEW });

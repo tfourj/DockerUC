@@ -59,7 +59,7 @@ updates already notified. Kept when the service is gone for a while, so each upd
 | `newest_tag`, `newest_major`      | Newer version tags of the same and of a later major version |
 | `digest_since`, `newest_since`, `major_since` | When they came out, for the minimum age               |
 | `checked_at`, `error`, `failures` | Last check                                            |
-| `policy`, `min_age_days`          | Override the defaults from the settings               |
+| `policy`, `min_age_minutes`       | Override the defaults from the settings               |
 | `ignored`, `prereleases`, `skipped` | `skipped` lists the updates to leave out            |
 
 **`registries`** sign-ins for private registries, with *encrypted* `password_enc`.
