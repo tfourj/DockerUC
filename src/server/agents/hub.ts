@@ -287,6 +287,7 @@ class AgentHub {
         canUpdate: info.canUpdate,
         canControl: info.canControl,
         canBackup: info.canBackup,
+        backupPaths: info.backupPaths,
         lastSeenAt: new Date(),
         ...extra,
       })

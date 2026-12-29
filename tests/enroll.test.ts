@@ -17,6 +17,7 @@ const info = {
   canUpdate: false,
   canControl: false,
   canBackup: false,
+  backupPaths: null,
   mode: "binary" as const,
 };
 const newKey = () => generateSigningKey().publicKeyRaw;

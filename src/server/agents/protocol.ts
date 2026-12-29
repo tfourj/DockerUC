@@ -25,12 +25,12 @@ import { inventorySchema } from "../../shared/images";
 export const PROTOCOL_VERSION = 1;
 
 /**
- * Commands are fixed operations. They never carry a shell command, path or URL. Those
- * for containers have a payload that names a service or project, and the agent refuses them unless updates or backups
+ * Commands are fixed operations. They never carry a shell command or URL. Those for containers have a payload that names a service or project, and the agent refuses them unless updates or backups
  * were allowed on its machine:
  *   update-container   the image a service already uses and the digest of the build to install
  *   control-container  start, stop or restart
- *   backup-project     the agent then calls "backup-links" for signed links to the storage
+ *   backup-project     the agent then calls "backup-links" for signed links to the storage. Folders that no
+ *                      container mounts are refused unless they were allowed on the machine
  *   restore-project    the same, with the builds the backup belongs to
  */
 export const COMMAND_TYPES = [
@@ -78,6 +78,7 @@ export const agentInfoSchema = z.object({
   canUpdate: z.boolean().default(false),
   canControl: z.boolean().default(false),
   canBackup: z.boolean().default(false),
+  backupPaths: z.array(z.string().max(500)).max(100).nullable().default(null),
 });
 
 export type AgentInfo = z.infer<typeof agentInfoSchema>;

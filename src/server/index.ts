@@ -20,6 +20,7 @@ import { startMaintenance } from "./maintenance";
 import { startDispatcher, stopDispatcher } from "./notify/dispatcher";
 import { agentPublicRoutes } from "./routes/agent-public";
 import { apiRoutes } from "./routes/api";
+import { startScriptChecks } from "./scripts/check";
 import { serveWeb } from "./static";
 
 const log = createLogger("server");
@@ -59,6 +60,7 @@ log.info("listening", { port: server.port, baseUrl: env.baseUrl });
 startReleaseChecks();
 startImageChecks();
 startMaintenance();
+startScriptChecks();
 startBackupChecks();
 startSchedules();
 

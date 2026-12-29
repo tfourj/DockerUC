@@ -10,7 +10,9 @@ import { namesOf } from "../images/names";
 import { isUpdating, serviceRows } from "../images/view";
 import { createLogger } from "../logger";
 import { serverTimeZone } from "../settings";
-import type { BackupImage, BackupSource } from "../../shared/backups";
+import { abandonRun, activeRun, beginRun, finishRun, releaseRun } from "../scripts/runner";
+import { runBefore, selectedFiles, strandedRuns, type SelectedFiles } from "../scripts/runner";
+import type { BackupImage, BackupKind, BackupSource } from "../../shared/backups";
 import { keptBackups } from "./retention";
 import { getStorage, storageClient } from "./storage";
 
@@ -61,6 +63,7 @@ function blocked(serverId: string, agent: AgentRow | undefined): string | null {
   if (!agentHub.isConnected(agent.id)) return "agent is not connected";
   if (activeBackup(serverId)) return "a backup or restore is already running on this server";
   if (serviceRows(serverId).some((row) => isUpdating(row.update))) return "an update is running on this server";
+  if (activeRun(serverId)) return "a script is running on this server";
   return null;
 }
 
@@ -85,6 +88,10 @@ export function startBackup(scope: BackupScope, options: BackupOptions): string 
   const agent = agentOf(scope.serverId);
   const error = blocked(scope.serverId, agent);
   if (error) return error;
+  const kind: BackupKind = scheduled ? "daily" : update ? "update" : "manual";
+  const selected = selectedFiles(scope, kind);
+  const refused = refusedFiles(selected, agent!.backupPaths);
+  if (refused) return refused;
   const server = db.select().from(servers).where(eq(servers.id, scope.serverId)).get()!;
   const services = scopeRows(scope);
   if (!services.length) return "the project does not exist any more";
@@ -97,10 +104,38 @@ export function startBackup(scope: BackupScope, options: BackupOptions): string 
   const time = new Date().toISOString().slice(0, 19).replaceAll(":", "-");
   const path = `dockeruc/${slug(server.name)}/${slug(scopeLabel(scope))}/${time}-${id.slice(0, 8)}`;
   const about = { serverId, serverName: server.name, project, service, images };
-  db.insert(backups).values({ ...about, id, status: "running", path, stop, update, scheduled }).run();
-  const payload = { project, service, id, stop: String(stop), folders: String(folders) };
-  agentHub.send(agent!.id, "backup-project", { ttlMs: JOB_MS, payload });
+  const row = db
+    .insert(backups)
+    .values({ ...about, ...selected, id, status: "running", path, stop, update, scheduled })
+    .returning()
+    .get();
+  const send = () => {
+    const files = { include: JSON.stringify(selected.include), exclude: JSON.stringify(selected.exclude) };
+    const payload = { project, service, id, stop: String(stop), folders: String(folders), ...files };
+    agentHub.send(agent!.id, "backup-project", { ttlMs: JOB_MS, payload });
+  };
+  const run = beginRun(scope, { on: "backup", kind, backupId: id });
+  if (!run) send();
+  else {
+    void runBefore(run)
+      .then((problem) => {
+        if (problem) return failBackup(row, problem, false);
+        // The steps before may have taken a while.
+        db.update(backups).set({ activeAt: new Date() }).where(eq(backups.id, id)).run();
+        send();
+        releaseRun(run);
+      })
+      .catch((problem) => log.error("could not start a backup", { error: problem }));
+  }
   return null;
+}
+
+/** Why an agent would refuse the files that scripts select. It checks this itself too. */
+function refusedFiles({ include, exclude }: SelectedFiles, allowed: string[] | null): string | null {
+  if (!include.length && !exclude.length) return null;
+  if (!allowed) return "a script selects files, which needs a newer agent";
+  const missing = include.find((path) => !allowed.some((dir) => path === dir || path.startsWith(`${dir}/`)));
+  return missing ? `a script adds ${missing}, which was not allowed on this server` : null;
 }
 
 /** Has the agent put back the data and versions of a backup. */
@@ -247,7 +282,16 @@ function failBackup(row: BackupRow, error: string, removeObjects: boolean) {
   if (removeObjects) void purge(backup);
   // Before an update, the failed update is what gets reported.
   if (!backup.update) notifyFailure(backup, "back up", error);
-  for (const hook of backupHooks) hook(backup, error);
+  settle(backup, error);
+}
+
+/** Runs the scripts that wait for a backup, and then what else does. */
+function settle(backup: BackupRow, error: string | null) {
+  const next = () => {
+    for (const hook of backupHooks) hook(backup, error);
+  };
+  if (backup.serverId) finishRun(backup.serverId, backup.id, error, next);
+  else next();
 }
 
 function finishRestore(row: BackupRow, error: string | null) {
@@ -287,7 +331,7 @@ function finishBackup(row: BackupRow, result: unknown) {
   void removeSurplus(backup);
   // Services without any data need no entry for each of their updates.
   if (backup.update && !chunks && !skipped.length) db.delete(backups).where(eq(backups.id, row.id)).run();
-  for (const hook of backupHooks) hook(backup, null);
+  settle(backup, null);
 }
 
 agentHub.onAck((command, ack) => {
@@ -302,10 +346,28 @@ agentHub.onAck((command, ack) => {
   }
 });
 
+/** Ends backups whose scripts were interrupted by a restart, or that are gone. */
+function checkScripts() {
+  for (const run of strandedRuns()) {
+    if (!run.backupId) continue;
+    const backup = db.select().from(backups).where(eq(backups.id, run.backupId)).get();
+    if (backup?.status !== "running") void abandonRun(run);
+    else if (run.phase === "before") failBackup(backup, "DockerUC was restarted", false);
+  }
+}
+
+/** Whether steps before a backup still run, while the agent has nothing to do yet. */
+function preparing({ id, serverId }: BackupRow): boolean {
+  const run = serverId ? activeRun(serverId) : undefined;
+  return run?.backupId === id && run.phase === "before";
+}
+
 /** Gives up on agents that went silent, and removes what failed backups left behind. */
 export function checkBackups(now = Date.now()) {
+  checkScripts();
   for (const row of db.select().from(backups).all()) {
     const silent = now - row.activeAt.getTime();
+    if (preparing(row)) continue;
     if (row.status === "running" && silent > SILENT_MS) failBackup(row, "the agent did not answer", true);
     else if (row.status === "restoring" && silent > JOB_MS) finishRestore(row, "the agent did not answer");
     else if (row.status === "failed" && row.chunks > 0 && getStorage()) void purge(row);

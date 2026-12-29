@@ -47,7 +47,8 @@ export type ScriptStep = z.infer<typeof stepSchema>;
 
 const steps = z.array(stepSchema).max(MAX_STEPS).default([]);
 const names = z.array(z.string().min(1).max(255)).min(1).max(100).optional();
-const path = z.string().max(500).regex(/^\/[^\0]*[^/\0]$/, "Use the full path of a folder, without / at the end");
+const PATH = /^(?:\/(?!\.{1,2}(?:\/|$))[^/\0]+)+$/;
+const path = z.string().max(500).regex(PATH, "Use the full path of a folder, without / at the end");
 const pattern = z.string().min(1).max(500);
 
 const common = {
@@ -74,6 +75,21 @@ export type Script = z.infer<typeof scriptSchema>;
 /** The text of a code block, which is how language models like to answer. */
 const withoutFence = (text: string) => /```(?:json)?\s*\n([\s\S]*?)\n?```/.exec(text)?.[1] ?? text;
 
+type Issue = z.core.$ZodIssue;
+
+/** What is wrong. For a step with a known name, that is its value. */
+function problemsOf(issue: Issue, parents: PropertyKey[] = []): string[] {
+  const at = [...parents, ...issue.path];
+  if (issue.code === "invalid_union") {
+    const meant = issue.errors.find((errors) => errors.length && errors.every(({ code }) => code !== "unrecognized_keys"));
+    const known = issue.path.length > 0 && meant?.every((inner) => inner.path.length > 0 && !isMissing(inner));
+    if (known) return meant!.flatMap((inner) => problemsOf(inner, at));
+  }
+  return [(at.length ? `${at.join(".")}: ` : "") + issue.message];
+}
+
+const isMissing = (issue: Issue) => issue.code === "invalid_type" && issue.message.endsWith("received undefined");
+
 /** Reads a script. The error names the place that is wrong. */
 export function parseScript(text: string): { script: Script; error?: undefined } | { script?: undefined; error: string } {
   let json: unknown;
@@ -84,8 +100,7 @@ export function parseScript(text: string): { script: Script; error?: undefined }
   }
   const parsed = scriptSchema.safeParse(json);
   if (parsed.success) return { script: parsed.data };
-  const problems = parsed.error.issues.map(({ path, message }) => (path.length ? `${path.join(".")}: ` : "") + message);
-  return { error: [...new Set(problems)].join("\n") };
+  return { error: [...new Set(parsed.error.issues.flatMap((issue) => problemsOf(issue)))].join("\n") };
 }
 
 /** Like it is saved: without a code block around it. */

@@ -5,6 +5,8 @@ import { db } from "../db/client";
 import { agents, images, serviceUpdates } from "../db/schema";
 import { emitEvent } from "../events";
 import { createLogger } from "../logger";
+import { abandonRun, activeRun, beginRun, finishRun, releaseRun } from "../scripts/runner";
+import { runBefore, strandedRuns } from "../scripts/runner";
 import { imageKey, parseImageRef, tagTarget } from "../../shared/images";
 import { serviceLabel } from "../../shared/names";
 import { isUpdating, serviceRows, UPDATE_TTL_MS, updatePlan, type ServiceRow, type ServiceUpdateRow } from "./view";
@@ -37,10 +39,22 @@ function markUpdating(id: ServiceId, install: Install) {
 }
 
 function sendUpdate(agentId: string, id: ServiceId, { image, digest, tag }: Install) {
-  markUpdating(id, { image, digest, tag });
+  const install = { image, digest, tag };
+  markUpdating(id, install);
   const { project, service } = id;
   const payload = { project, service, image, digest, ...(tag ? { tag } : {}) };
-  agentHub.send(agentId, "update-container", { ttlMs: UPDATE_TTL_MS, payload });
+  const send = () => agentHub.send(agentId, "update-container", { ttlMs: UPDATE_TTL_MS, payload });
+  const run = beginRun(id, { on: "update", service, image, tag });
+  if (!run) return void send();
+  void runBefore(run)
+    .then((error) => {
+      if (error) return endUpdate(id, targetOf(install), error, "failed");
+      // The steps before may have taken a while.
+      markUpdating(id, install);
+      send();
+      releaseRun(run);
+    })
+    .catch((error) => log.error("could not start an update", { error }));
 }
 
 /**
@@ -60,6 +74,7 @@ export function startUpdate(row: ServiceRow, chosen?: { tag?: string; digest: st
   const offered = tag ? versions.includes(tag) : builds.some(({ digest }) => digest === build.digest);
   if (!offered) return "this version is not offered any more";
   if (activeBackup(server.id)) return "a backup or restore is running on this server";
+  if (activeRun(server.id)) return "a script is running on this server";
   const { service, image } = container;
   const mode = settings.backupMode ?? server.backupMode;
   const install: Install = { image, digest: build.digest, ...(tag ? { tag } : {}) };
@@ -100,7 +115,7 @@ export function runAutoUpdates(serverId?: string) {
   }
   for (const rows of byServer.values()) {
     if (rows.some((row) => isUpdating(row.update))) continue;
-    if (activeBackup(rows[0]!.server.id)) continue;
+    if (activeBackup(rows[0]!.server.id) || activeRun(rows[0]!.server.id)) continue;
     if (!rows[0]!.agent || !agentHub.isConnected(rows[0]!.agent.id)) continue;
     const next = rows.find((row) => {
       const { build, auto } = updatePlan(row);
@@ -139,6 +154,27 @@ function updateFailed(id: ServiceId, target: string, error: string, status: "fai
   log.warn("container update failed", { project: id.project, service: id.service, error, status });
   saveServiceUpdate(id, { status, target, error, notifiedTarget: target, changedAt: new Date() });
   if (row && !known) notifyFailure(row, error);
+}
+
+/** Runs the scripts that wait for an update, and then the next update. */
+function afterUpdate({ serverId }: ServiceId, error: string | null) {
+  finishRun(serverId, null, error, () => runAutoUpdates(serverId));
+}
+
+function endUpdate(id: ServiceId, target: string, error: string, status: "failed" | "rolled_back") {
+  updateFailed(id, target, error, status);
+  afterUpdate(id, error);
+}
+
+/** Ends updates whose scripts were interrupted by a restart, or whose agent never answered. */
+export function checkUpdateScripts() {
+  for (const run of strandedRuns()) {
+    if (run.backupId) continue;
+    const update = findService(run)?.update ?? null;
+    if (run.phase === "after") void abandonRun(run);
+    else if (run.phase === "before") endUpdate(run, update?.target ?? "", "DockerUC was restarted", "failed");
+    else if (!isUpdating(update)) afterUpdate(run, "the agent did not answer");
+  }
 }
 
 /** Goes on with the update that waited for a backup. Without a backup there is no update. */
@@ -181,9 +217,8 @@ agentHub.onAck((command, ack) => {
   const id = { serverId: agent.serverId, project, service };
   if (ack.ok) {
     saveServiceUpdate(id, { status: null, target, error: null, changedAt: new Date() });
+    afterUpdate(id, null);
   } else {
-    const error = ack.error ?? "unknown error";
-    updateFailed(id, target, error, ack.result?.rolledBack === true ? "rolled_back" : "failed");
+    endUpdate(id, target, ack.error ?? "unknown error", ack.result?.rolledBack === true ? "rolled_back" : "failed");
   }
-  runAutoUpdates(agent.serverId);
 });
