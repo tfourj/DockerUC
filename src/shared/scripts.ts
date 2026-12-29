@@ -301,6 +301,7 @@ export function scriptPrompt(context: PromptContext, instructions: string, curre
         : `The script belongs to the container "${scope.service}", which has no Compose project.`,
       ...section("Services of the project", own.map(line)),
       ...section("Volumes and folders in its last backup", sources.map((source) => `- ${source}`)),
+      ...(sources.length ? [] : ["The names of its volumes are not known before its first backup."]),
       ...section("Compose files", files.map((file) => `- ${file}`)),
       ...section('Folders that "include" can use, with everything in them', (allowed ?? []).map((path) => `- ${path}`)),
       ...section("Other containers on the server, as targets", others.map(line)),

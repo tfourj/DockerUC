@@ -67,6 +67,10 @@ export function selectedFiles(scope: Scope, kind: BackupKind): SelectedFiles {
 /** Prepares the scripts for an update or backup. Null when there are none. */
 export function beginRun(scope: Scope, trigger: Trigger): ScriptRunRow | null {
   const found = scriptsOf(scope).filter(({ script }) => matches(script, trigger));
+  for (const { row } of found) {
+    db.update(scripts).set({ lastRunAt: new Date(), lastError: null }).where(eq(scripts.id, row.id)).run();
+  }
+  // Others only select files.
   const steps = found.filter(({ script }) => script.before.length + script.after.length + script.failed.length);
   if (!steps.length) return null;
   const { serverId, project } = scope;
@@ -91,9 +95,6 @@ export function beginRun(scope: Scope, trigger: Trigger): ScriptRunRow | null {
       error: "",
     },
   }));
-  for (const { row } of steps) {
-    db.update(scripts).set({ lastRunAt: new Date(), lastError: null }).where(eq(scripts.id, row.id)).run();
-  }
   const run = db
     .insert(scriptRuns)
     .values({

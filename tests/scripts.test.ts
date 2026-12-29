@@ -202,6 +202,15 @@ describe("backups", () => {
     expect([payload.include, payload.exclude]).toEqual(['["/srv/certs"]', '["*.log"]']);
     await step("control-container start web app");
     expect(db.select().from(backups).get()).toMatchObject({ status: "done", exclude: ["*.log"] });
+    expect(db.select().from(scripts).all().map(({ lastRunAt }) => !!lastRunAt)).toEqual([true, false]);
+  });
+
+  test("a script that only selects files needs no steps", async () => {
+    add({ on: "backup", exclude: ["*.log"] });
+    expect(startBackup(scope(), manual)).toBeNull();
+    expect(runs()).toHaveLength(0);
+    await step("backup-project web", { result: done });
+    expect(db.select().from(scripts).get()!.lastRunAt).not.toBeNull();
   });
 
   test("folders have to be allowed on the machine", () => {
