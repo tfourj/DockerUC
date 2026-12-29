@@ -308,7 +308,7 @@ Allow the folders for `include` on the machine first, since a restore also write
 - **Binary:** run `dockeruc-agent allow-backup-paths /srv/web /opt/certs` and `systemctl restart dockeruc-agent`. Each run
   replaces the list, and `off` clears it.
 
-System folders such as `/etc` are always refused.
+System folders such as `/etc` are always refused. **Servers** lists the allowed ones under **Script folders**.
 
 ## Private registries
 
