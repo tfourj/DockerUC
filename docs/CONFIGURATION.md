@@ -153,7 +153,8 @@ images stay on disk until you run `docker image prune`.
 
 **DockerUC and its agent** update the same way: run an agent on the machine that hosts DockerUC, and both appear in
 **Images** as `dockeruc` and `dockeruc-agent`. DockerUC is unavailable for a few seconds meanwhile. A new agent that
-does not connect within 2 minutes is replaced by the old one.
+does not connect within 2 minutes is replaced by the old one. The image of the agent is also checked as soon as a new
+agent release is found, and by **Check agent release** in **Settings → General**.
 
 ### Change the version
 

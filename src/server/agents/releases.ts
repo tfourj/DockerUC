@@ -2,6 +2,8 @@ import { and, eq, gt, inArray } from "drizzle-orm";
 import { db } from "../db/client";
 import { agents, commands, servers } from "../db/schema";
 import { env } from "../env";
+import { checkImages } from "../images/checker";
+import { usedImageKeys } from "../images/view";
 import { createLogger } from "../logger";
 import { getSettings } from "../settings";
 import { isNewerVersion, parseVersion } from "../../shared/version";
@@ -20,6 +22,8 @@ export type LatestRelease = { version: string; url: string; checkedAt: number } 
 /** Release tag prefix and manifest of the agent. */
 export const AGENT_TAG_PREFIX = "agent-v";
 const MANIFEST = "agent-release.json";
+/** Without a tag. */
+export const AGENT_IMAGE = `ghcr.io/${env.agentRepo.split("/")[0]!.toLowerCase()}/dockeruc-agent`;
 
 let latest: LatestRelease = null;
 let lastError: string | null = null;
@@ -163,8 +167,18 @@ function handleAgentRelease(agent: AgentRow, release: NonNullable<LatestRelease>
   }
 }
 
-export async function checkForAgentUpdates() {
-  if (!(await refreshReleases())) return;
+/** Looks up the image of agents that run as a container, so Images shows a new release without waiting. */
+function checkAgentImage() {
+  const keys = usedImageKeys().filter((key) => key.startsWith(`${AGENT_IMAGE}:`));
+  if (keys.length) void checkImages(keys);
+}
+
+/** The image is published before its release, so it is only looked up for a new one, or when asked to with `now`. */
+export async function checkForAgentUpdates({ now = false } = {}) {
+  const known = latest?.version;
+  const asked = await refreshReleases();
+  if (now || latest?.version !== known) checkAgentImage();
+  if (!asked) return;
   if (!latest) return;
   for (const agent of db.select().from(agents).all()) handleAgentRelease(agent, latest);
 }

@@ -67,7 +67,7 @@ function GeneralTab({ data, onSave }: { data: SettingsResponse; onSave: (p: Part
   const [s, setS] = useState(data.settings);
   useEffect(() => setS(data.settings), [data.settings]);
   const check = useAction(() => api.post<SystemInfo>("/settings/check-agent-release"), {
-    invalidate: [["settings"], ["servers"]],
+    invalidate: [["settings"], ["servers"], ["images"]],
     success: (r) => {
       if (r.latestAgentError) return "Agent release check failed";
       return r.latestAgent ? `Latest agent: v${r.latestAgent.version}` : "No agent release published yet";

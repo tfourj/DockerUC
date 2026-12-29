@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { createEnrollmentToken } from "../agents/enroll";
 import { agentHub } from "../agents/hub";
-import { checkAgentUpdateNow } from "../agents/releases";
+import { AGENT_IMAGE, checkAgentUpdateNow } from "../agents/releases";
 import { serializeAgent } from "../agents/serialize";
 import { db } from "../db/client";
 import { agents, servers } from "../db/schema";
@@ -20,7 +20,6 @@ export const serverRoutes = new Hono();
 type ServerRow = typeof servers.$inferSelect;
 
 const SCRIPT_BASE = `https://raw.githubusercontent.com/${env.agentRepo}/main/agent`;
-const AGENT_IMAGE = `ghcr.io/${env.agentRepo.split("/")[0]!.toLowerCase()}/dockeruc-agent:latest`;
 
 function agentOf(serverId: string) {
   return db.select().from(agents).where(eq(agents.serverId, serverId)).get();
@@ -62,7 +61,7 @@ function composeFile(token: string, { updates, backups }: Permissions) {
   const socket = `/var/run/docker.sock:/var/run/docker.sock${updates || backups ? "" : ":ro"}`;
   return `services:
   dockeruc-agent:
-    image: ${AGENT_IMAGE}
+    image: ${AGENT_IMAGE}:latest
     container_name: dockeruc-agent
     restart: unless-stopped
     environment:

@@ -35,6 +35,6 @@ settingsRoutes.patch("/", async (c) => {
 });
 
 settingsRoutes.post("/check-agent-release", async (c) => {
-  await checkForAgentUpdates();
+  await checkForAgentUpdates({ now: true });
   return c.json(systemInfo());
 });
