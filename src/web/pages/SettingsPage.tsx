@@ -8,6 +8,7 @@ import { TAG_POLICIES, TAG_POLICY_LABELS, type TagPolicy } from "@shared/images"
 import { matchTemplatePreset, TEMPLATE_PRESETS } from "@shared/template-presets";
 import { AgeInput } from "@/components/AgeInput";
 import { Field, SwitchRow } from "@/components/common";
+import { NumberInput } from "@/components/NumberInput";
 import { TemplatePreview } from "@/components/TemplatePreview";
 import { TimeSettings } from "@/components/TimeSettings";
 import { Button } from "@/components/ui/button";
@@ -57,14 +58,7 @@ function NumberField({
   const id = label.toLowerCase().replace(/\W+/g, "-");
   return (
     <Field label={label} htmlFor={id} help={help}>
-      <Input
-        id={id}
-        type="number"
-        min={min}
-        max={max}
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-      />
+      <NumberInput id={id} min={min} max={max} value={value} onChange={onChange} />
     </Field>
   );
 }

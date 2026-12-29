@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Field } from "@/components/common";
 import { ConfirmAction } from "@/components/confirm";
+import { NumberInput } from "@/components/NumberInput";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -52,14 +53,12 @@ function StorageForm({ storage }: { storage: BackupStorage | null }) {
             <Input {...text("bucket")} required />
           </Field>
           <Field label="Keep per project" htmlFor="storage-keep" help="Backups made by hand stay until you delete them">
-            <Input
+            <NumberInput
               id="storage-keep"
-              type="number"
               min={1}
               max={100}
               value={form.keep}
-              onChange={(e) => setForm({ ...form, keep: Number(e.target.value) })}
-              required
+              onChange={(keep) => setForm({ ...form, keep })}
             />
           </Field>
           <Field label="Access key ID" htmlFor="storage-accessKeyId">

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { AGE_UNITS, ageUnit, MAX_AGE_MINUTES, type AgeUnit } from "@shared/images";
-import { Input } from "@/components/ui/input";
+import { NumberInput } from "@/components/NumberInput";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 type Props = { id?: string; label?: string; value: number; onChange: (minutes: number) => void };
@@ -14,16 +14,15 @@ export function AgeInput({ id, label, value, onChange }: Props) {
   const amount = value / AGE_UNITS[unit];
   return (
     <div className="flex gap-2">
-      <Input
+      <NumberInput
         id={id}
         aria-label={label}
-        type="number"
         min={0}
         max={MAX_AGE_MINUTES / AGE_UNITS[unit]}
         step="any"
         className="min-w-0 flex-1"
         value={Number(amount.toFixed(4))}
-        onChange={(e) => change(Number(e.target.value), unit)}
+        onChange={(next) => change(next, unit)}
       />
       <Select
         value={unit}
