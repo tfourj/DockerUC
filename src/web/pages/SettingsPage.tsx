@@ -96,7 +96,11 @@ function GeneralTab({ data, onSave }: { data: SettingsResponse; onSave: (p: Part
             max={10080}
             onChange={(v) => setS({ ...s, imageCheckMinutes: v })}
           />
-          <Field label="Update to" htmlFor="tag-policy" help="Can be changed for each image">
+          <Field
+            label="Update suggestions shown"
+            htmlFor="tag-policy"
+            help="New builds of the tag you use always show as updates"
+          >
             <Select value={s.tagPolicy} onValueChange={(v) => setS({ ...s, tagPolicy: v as TagPolicy })}>
               <SelectTrigger id="tag-policy" className="w-full">
                 <SelectValue />

@@ -105,9 +105,9 @@ always use the ids.
 | Check failed | Several checks in a row failed, hover the status to see why          |
 
 Newer versions are searched among tags of the same form, so `16.4-alpine` is compared with `17.0-alpine` and not with
-`17.0`. **Settings → General → Update to** limits them to the same major or minor version, or to rebuilds of the same
-tag. The image menu changes it for one image. Tags without a version, like `latest`, are followed by digest; their
-version is read from the image, or from a version tag with the same digest.
+`17.0`. **Update suggestions shown** in **Settings → General** limits them to the same major or minor version, or
+turns them off. The image menu changes it for one image. Tags without a version, like `latest`, are followed by
+digest; their version is read from the image, or from a version tag with the same digest.
 
 Newer version tags are only suggestions: they do not count as updates and are never installed automatically.
 `postgres:18.4-alpine` stays up to date while `18.7-alpine` and `19.0-alpine` are listed next to it, and each can be

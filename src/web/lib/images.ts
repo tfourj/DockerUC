@@ -51,7 +51,7 @@ export function changedSettings(image: ImageItem): string[] {
   const changes = [
     image.ignored && "Updates ignored",
     skipped.length > 0 && `Skipped: ${skipped.map(latestLabel).join(", ")}`,
-    image.policy && `Allowed updates: ${TAG_POLICY_LABELS[image.policy]}`,
+    image.policy && `Update suggestions: ${TAG_POLICY_LABELS[image.policy]}`,
     image.minAgeMinutes !== null && `Minimum age: ${ageLabel(image.minAgeMinutes)}`,
     image.prereleases && "Pre-releases included",
     image.autoUpdate !== null && `Auto-update: ${image.autoUpdate ? "On" : "Off"}`,

@@ -150,11 +150,12 @@ export function compareTags(a: TagVersion, b: TagVersion): number {
 export const TAG_POLICIES = ["major", "minor", "patch", "digest"] as const;
 export type TagPolicy = (typeof TAG_POLICIES)[number];
 
+/** Which newer version tags are suggested. New builds of the tag in use always count. */
 export const TAG_POLICY_LABELS: Record<TagPolicy, string> = {
   major: "Any newer version",
   minor: "Same major version",
   patch: "Same minor version",
-  digest: "Only rebuilds of the same tag",
+  digest: "None",
 };
 
 function allowedBy(policy: TagPolicy, from: TagVersion, to: TagVersion): boolean {

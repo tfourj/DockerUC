@@ -313,7 +313,7 @@ export function ImageMenu({ image }: { image: ImageItem }) {
               {image.tag && parseTag(image.tag) && (
                 <ChoiceMenu
                   icon={Tag}
-                  label="Allowed updates"
+                  label="Update suggestions"
                   value={image.policy}
                   options={TAG_POLICIES.map((policy) => [policy, TAG_POLICY_LABELS[policy]])}
                   onChange={(policy) => change.mutate({ policy: policy as TagPolicy | null })}
