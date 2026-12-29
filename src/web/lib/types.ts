@@ -1,4 +1,5 @@
 import type { BackupImage, BackupMode, BackupSource, BackupStatus, VerifyResult } from "@shared/backups";
+import type { CheckFailure, CheckReason } from "@shared/checks";
 import type { ChannelType } from "@shared/channels";
 import type { EventType, Severity } from "@shared/events";
 import type { ImageStatus, Offer, TagPolicy, UpdateLevel } from "@shared/images";
@@ -279,3 +280,23 @@ export type SignedInDevice = {
 };
 
 export type LoginTestResult = { results: { id: string; name: string; ok: boolean; error: string | null }[] };
+
+export type CheckRun = {
+  id: number;
+  reason: CheckReason;
+  startedAt: string;
+  finishedAt: string;
+  images: number;
+  /** Images with a new build or version. */
+  changed: number;
+  failures: CheckFailure[];
+};
+
+export type ChecksResponse = {
+  check: CheckProgress;
+  nextCheckAt: string | null;
+  images: { key: string; checkedAt: string | null; error: string | null; failures: number }[];
+  /** Services whose image is not looked up. */
+  unchecked: Pick<ImageItem, "id" | "serverName" | "projectName" | "serviceName" | "image" | "status">[];
+  runs: CheckRun[];
+};

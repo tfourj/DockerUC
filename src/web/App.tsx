@@ -6,6 +6,7 @@ import { AppLayout } from "@/components/layout/AppLayout";
 import { authClient } from "@/lib/auth-client";
 import { BackupsPage } from "@/pages/BackupsPage";
 import { ChannelsPage } from "@/pages/ChannelsPage";
+import { ChecksPage } from "@/pages/ChecksPage";
 import { DashboardPage } from "@/pages/DashboardPage";
 import { EventsPage } from "@/pages/EventsPage";
 import { ImagesPage } from "@/pages/ImagesPage";
@@ -53,6 +54,7 @@ export function App() {
         <Route path="servers" element={<ServersPage />} />
         <Route path="images" element={<ImagesPage />} />
         <Route path="backups" element={<BackupsPage />} />
+        <Route path="checks" element={<ChecksPage />} />
         <Route path="events" element={<EventsPage />} />
         <Route path="channels" element={<ChannelsPage />} />
         <Route path="logs" element={<LogsPage />} />
