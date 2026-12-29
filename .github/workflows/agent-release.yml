@@ -45,7 +45,13 @@ jobs:
         working-directory: dist
         run: |
           cp ../agent/install.sh ../agent/uninstall.sh .
-          printf '{"version":"%s","protocol_version":1}\n' "$VERSION" > agent-release.json
+          min_server="$(cat ../agent/MIN_SERVER_VERSION)"
+          if ! echo "$min_server" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "agent/MIN_SERVER_VERSION must look like X.Y.Z" >&2
+            exit 1
+          fi
+          printf '{"version":"%s","protocol_version":1,"min_server_version":"%s"}\n' "$VERSION" "$min_server" \
+            > agent-release.json
           for f in dockeruc-agent-linux-amd64 dockeruc-agent-linux-arm64 dockeruc-agent-linux-armv7 \
             agent-release.json install.sh uninstall.sh; do
             sha256sum "$f" > "$f.sha256"

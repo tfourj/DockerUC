@@ -20,4 +20,6 @@ git tag -a agent-v1.2.3 -m "DockerUC agent v1.2.3" && git push origin agent-v1.2
   GitHub API.
 - Agent and server versions do not need to match. The agent's `protocol_version` in `agent-release.json` decides
   compatibility, and the server ignores agent releases with a different protocol.
+- `agent/MIN_SERVER_VERSION` is the oldest server version an agent works with. Raise it when a new agent needs a newer
+  server, and publish that server release first. Servers hold the agent update back until they have this version.
 - Server builds of a commit without a `vX.Y.Z` tag show the short commit instead of a version.
