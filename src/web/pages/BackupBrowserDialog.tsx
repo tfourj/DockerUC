@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { ChevronRight, File, Folder, FolderSymlink } from "lucide-react";
+import { ChevronRight, File, Folder, FileSymlink } from "lucide-react";
 import type { BackupTree, TreeEntry } from "@shared/backups";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -9,7 +9,7 @@ import { formatBytes, formatDateTime } from "@/lib/format";
 import type { Backup } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const ICONS = { folder: Folder, file: File, link: FolderSymlink, other: File };
+const ICONS = { folder: Folder, file: File, link: FileSymlink, other: File };
 
 type EntryProps = { entry: TreeEntry; name: string; onOpen: () => void };
 
