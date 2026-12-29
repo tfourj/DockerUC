@@ -383,7 +383,7 @@ export function SettingsPage() {
 
   return (
     <Tabs defaultValue={params.get("tab") ?? "general"}>
-      <TabsList className="mb-2">
+      <TabsList className="mb-2 max-w-full justify-start overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
         <TabsTrigger value="general">General</TabsTrigger>
         <TabsTrigger value="groups">Groups</TabsTrigger>
         <TabsTrigger value="registries">Registries</TabsTrigger>
