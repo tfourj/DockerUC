@@ -3,13 +3,15 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { agentHub } from "../agents/hub";
 import { db } from "../db/client";
-import { agents, backups, containers, servers } from "../db/schema";
+import { agents, backups, backupSchedules, containers, servers } from "../db/schema";
 import { env } from "../env";
 import { emitEvent } from "../events";
 import { namesOf } from "../images/names";
 import { isUpdating, serviceRows } from "../images/view";
 import { createLogger } from "../logger";
+import { serverTimeZone } from "../settings";
 import type { BackupImage, BackupSource } from "../../shared/backups";
+import { keptBackups } from "./retention";
 import { getStorage, storageClient } from "./storage";
 
 const log = createLogger("backups");
@@ -26,7 +28,7 @@ type AgentRow = typeof agents.$inferSelect;
 
 /** What a backup covers: a Compose project, or one container without Compose. */
 export type BackupScope = { serverId: string; project: string; service: string };
-type BackupOptions = { stop: boolean; folders: boolean; update?: BackupRow["update"] };
+type BackupOptions = { stop: boolean; folders: boolean; update?: BackupRow["update"]; scheduled?: boolean };
 
 type Hook = (backup: BackupRow, error: string | null) => void;
 const backupHooks: Hook[] = [];
@@ -78,7 +80,8 @@ export function scopeName(scope: BackupScope, service?: string): string {
 }
 
 /** Has the agent back up a project. Returns why that is not possible, or null once it was asked. */
-export function startBackup(scope: BackupScope, { stop, folders, update = null }: BackupOptions): string | null {
+export function startBackup(scope: BackupScope, options: BackupOptions): string | null {
+  const { stop, folders, update = null, scheduled = false } = options;
   const agent = agentOf(scope.serverId);
   const error = blocked(scope.serverId, agent);
   if (error) return error;
@@ -93,9 +96,8 @@ export function startBackup(scope: BackupScope, { stop, folders, update = null }
   const id = crypto.randomUUID();
   const time = new Date().toISOString().slice(0, 19).replaceAll(":", "-");
   const path = `dockeruc/${slug(server.name)}/${slug(scopeLabel(scope))}/${time}-${id.slice(0, 8)}`;
-  db.insert(backups)
-    .values({ id, serverId, serverName: server.name, project, service, status: "running", path, stop, images, update })
-    .run();
+  const about = { serverId, serverName: server.name, project, service, images };
+  db.insert(backups).values({ ...about, id, status: "running", path, stop, update, scheduled }).run();
   const payload = { project, service, id, stop: String(stop), folders: String(folders) };
   agentHub.send(agent!.id, "backup-project", { ttlMs: JOB_MS, payload });
   return null;
@@ -179,20 +181,39 @@ export const isBeingDeleted = (id: string) => deleting.has(id);
 export async function deleteBackup(backup: BackupRow) {
   deleting.add(backup.id);
   try {
-    await deleteObjects(backup, 0, backup.chunks);
+    await deleteObjects(backup, 0, backup.chunks + backup.indexChunks);
     db.delete(backups).where(eq(backups.id, backup.id)).run();
   } finally {
     deleting.delete(backup.id);
   }
 }
 
-/** Backups made before updates are limited per project. Those made by hand stay until they are deleted. */
-async function removeSurplus({ serverId, project, service }: BackupRow) {
-  const keep = getStorage()?.keep;
-  if (!serverId || !keep) return;
+/** Daily backups that no rule of their schedule keeps. Without a schedule all of them stay. */
+function surplusDaily({ serverId, project, service }: BackupRow, rows: BackupRow[]): BackupRow[] {
+  const scope = and(
+    eq(backupSchedules.serverId, serverId!),
+    eq(backupSchedules.project, project),
+    eq(backupSchedules.service, service),
+  );
+  const schedule = db.select().from(backupSchedules).where(scope).get();
+  if (!schedule) return [];
+  const [saved, empty] = [rows.filter((row) => row.chunks > 0), rows.filter((row) => !row.chunks)];
+  const kept = keptBackups(saved, schedule, serverTimeZone());
+  // Of those that found nothing to save, the last one says it all.
+  return [...saved.filter((row) => !kept.has(row.id)), ...empty.slice(1)];
+}
+
+/** Each kind of backup has its own limit per project. Those made by hand stay until they are deleted. */
+async function removeSurplus(backup: BackupRow) {
+  const { serverId, project, service, scheduled, update } = backup;
+  const storage = getStorage();
+  if (!serverId || !storage) return;
   const same = and(eq(backups.serverId, serverId), eq(backups.project, project), eq(backups.service, service));
-  const rows = db.select().from(backups).where(same).orderBy(desc(backups.createdAt)).all();
-  const old = rows.filter((row) => row.status === "done" && row.update && row.chunks > 0).slice(keep);
+  const newestFirst = db.select().from(backups).where(same).orderBy(desc(backups.createdAt)).all();
+  const done = newestFirst.filter((row) => row.status === "done");
+  let old: BackupRow[] = [];
+  if (scheduled) old = surplusDaily(backup, done.filter((row) => row.scheduled));
+  else if (update) old = done.filter((row) => row.update && row.chunks > 0).slice(storage.keep);
   for (const row of old) {
     try {
       await deleteBackup(row);
@@ -202,7 +223,9 @@ async function removeSurplus({ serverId, project, service }: BackupRow) {
   }
 }
 
-export function notifyFailure({ serverId, serverName, project, service }: BackupRow, what: string, error: string) {
+type Failed = Pick<BackupRow, "serverId" | "serverName" | "project" | "service">;
+
+export function notifyFailure({ serverId, serverName, project, service }: Failed, what: string, error: string) {
   const label = serverId ? scopeName({ serverId, project, service }) : scopeLabel({ project, service });
   emitEvent({
     type: "backup_failed",
@@ -242,21 +265,23 @@ const reportSchema = z.object({
   files: z.array(z.string()).max(1000).default([]),
   chunks: z.number().int().min(0),
   size: z.number().int().min(0),
+  // Older agents do not save a list.
+  indexChunks: z.number().int().min(0).max(1000).default(0),
 });
 
 function finishBackup(row: BackupRow, result: unknown) {
   const parsed = reportSchema.safeParse(result);
   if (!parsed.success) return failBackup(row, "the agent sent an invalid report", true);
-  const { chunks, size, skipped, files } = parsed.data;
+  const { chunks, size, skipped, files, indexChunks } = parsed.data;
   const sources: BackupSource[] = parsed.data.sources;
   const backup = db
     .update(backups)
-    .set({ status: "done", sources, skipped, files, chunks, size, finishedAt: new Date() })
+    .set({ status: "done", sources, skipped, files, chunks, indexChunks, size, finishedAt: new Date() })
     .where(eq(backups.id, row.id))
     .returning()
     .get();
   log.info("backup done", { server: row.serverName, project: scopeLabel(row), size });
-  deleteObjects(backup, chunks, row.chunks).catch((error) => {
+  deleteObjects(backup, chunks + indexChunks, row.chunks).catch((error) => {
     log.warn("could not remove unused parts of a backup", { path: row.path, error });
   });
   void removeSurplus(backup);

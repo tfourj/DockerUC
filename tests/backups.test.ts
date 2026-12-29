@@ -3,17 +3,20 @@ import { createCipheriv, randomBytes } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { eq } from "drizzle-orm";
 import { createEnrollmentToken } from "../src/server/agents/enroll";
+import { dailyTimes } from "../src/server/backups/clock";
 import { checkBackups } from "../src/server/backups/jobs";
+import { runSchedules } from "../src/server/backups/schedules";
 import { saveStorage } from "../src/server/backups/storage";
 import { readBackup, verifyProgress } from "../src/server/backups/verify";
 import { generateSigningKey } from "../src/server/crypto/signing";
 import { db } from "../src/server/db/client";
-import { backups, commands, events, images, servers, settings } from "../src/server/db/schema";
+import { backups, backupSchedules, commands, events, images, servers, settings } from "../src/server/db/schema";
 import { saveInventory } from "../src/server/images/inventory";
 import { runAutoUpdates, saveServiceUpdate, startUpdate } from "../src/server/images/updates";
 import { listImages, serviceRows } from "../src/server/images/view";
 import { backupRoutes } from "../src/server/routes/backups";
 import { imageRoutes } from "../src/server/routes/images";
+import type { BackupTree } from "../src/shared/backups";
 import { FakeAgent, info } from "./fake-agent";
 
 const digest = (char: string) => `sha256:${char.repeat(64)}`;
@@ -275,6 +278,89 @@ describe("backups", () => {
   });
 });
 
+describe("daily backups", () => {
+  const HOUR = 3600_000;
+  const rules = { keepLast: 1, keepDaily: 2, keepWeekly: 0, keepMonthly: 0 };
+  const settings = { enabled: true, time: "03:00", stop: false, folders: true, ...rules };
+  const scope = () => ({ serverId, project: "web", service: "app" });
+  const add = (more: object = {}) =>
+    backupRoutes.request("/schedules", post({ scopes: [scope()], settings: { ...settings, ...more } }));
+  const schedule = () => db.select().from(backupSchedules).get()!;
+  const tomorrow = () => Date.now() + 24 * HOUR;
+
+  test("start once a day and use the options of the schedule", async () => {
+    expect((await add()).status).toBe(200);
+    // A second one for the same project changes nothing.
+    expect((await add({ time: "05:00" })).status).toBe(200);
+    expect(schedule()).toMatchObject({ project: "web", service: "", time: "03:00" });
+    runSchedules();
+    expect(sent("backup-project")).toHaveLength(0);
+    runSchedules(tomorrow());
+    const { id, payload } = agent.receive();
+    expect(payload).toMatchObject({ project: "web", stop: "false", folders: "true" });
+    agent.send({ type: "ack", id, ok: true, result: done });
+    runSchedules(tomorrow() + 1000);
+    expect(sent("backup-project")).toHaveLength(1);
+    const { backups: shown } = (await (await backupRoutes.request("/")).json()) as { backups: { kind: string }[] };
+    expect(shown[0]!.kind).toBe("daily");
+  });
+
+  test("wait for a server that is busy or away, and report that once", async () => {
+    await add();
+    agent.end();
+    const due = dailyTimes("03:00", undefined, Date.now()).next + 1000;
+    runSchedules(due);
+    expect(schedule().error).toContain("not connected");
+    expect(eventsOf("backup_failed")).toHaveLength(0);
+    for (const hours of [5, 7, 8, 24 + 7]) runSchedules(due + hours * HOUR);
+    expect(eventsOf("backup_failed")).toHaveLength(1);
+    connect({ canBackup: true });
+    runSchedules(Date.now() + 5 * 24 * HOUR);
+    expect(sent("backup-project")).toHaveLength(1);
+    expect(schedule()).toMatchObject({ error: null, notified: false });
+  });
+
+  test("are removed by the rules, other backups are not touched", async () => {
+    await backupRoutes.request("/", post(scope()));
+    const manual = finish();
+    await add();
+    const ids: string[] = [];
+    for (let i = 5; i > 0; i--) {
+      expect((await backupRoutes.request(`/schedules/${schedule().id}/run`, post())).status).toBe(200);
+      const { id, payload } = agent.receive();
+      const createdAt = new Date(Date.now() - i * 24 * HOUR);
+      db.update(backups).set({ createdAt }).where(eq(backups.id, payload.id)).run();
+      agent.send({ type: "ack", id, ok: true, result: done });
+      ids.push(payload.id);
+      await Bun.sleep(30);
+    }
+    expect(list().map(({ id }) => id).sort()).toEqual([manual, ...ids.slice(-2)].sort());
+  });
+
+  test("a changed time and a pause do not start a run that is over", async () => {
+    await add();
+    const { id } = schedule();
+    db.update(backupSchedules).set({ handledAt: new Date(0) }).run();
+    const put = (more: object) => backupRoutes.request(`/schedules/${id}`, post({ ...settings, ...more }, "PUT"));
+    expect((await put({ enabled: false })).status).toBe(200);
+    runSchedules(tomorrow());
+    expect((await put({ time: "04:00" })).status).toBe(200);
+    runSchedules();
+    expect(sent("backup-project")).toHaveLength(0);
+    expect((await put({ time: "24:00" })).status).toBe(400);
+    expect((await put({ keepLast: 0, keepDaily: 0 })).status).toBe(400);
+  });
+
+  test("end with their server or schedule, the backups stay", async () => {
+    await add();
+    await backupRoutes.request(`/schedules/${schedule().id}/run`, post());
+    finish();
+    expect((await backupRoutes.request(`/schedules/${schedule().id}`, { method: "DELETE" })).status).toBe(200);
+    expect(db.select().from(backupSchedules).all()).toHaveLength(0);
+    expect(list()).toHaveLength(1);
+  });
+});
+
 describe("verifying a backup", () => {
   const seal = (key: Buffer, data: Buffer, index: number, last: boolean) => {
     const nonce = randomBytes(12);
@@ -348,6 +434,43 @@ describe("verifying a backup", () => {
     });
     return gzipSync(Buffer.concat(parts));
   }
+
+  test("the list of files is read without the backup and deleted with it", async () => {
+    await backupRoutes.request("/", post({ serverId, project: "web", service: "" }));
+    const { id, payload } = agent.receive();
+    const { key, links: targets } = links(payload.id).payload!;
+    const lines = [
+      ["0", "folder", 0, 1],
+      ["0/sub", "folder", 0, 2],
+      ["0/sub/ž\nb", "file", 30, 3],
+      ["0/sub/deep/x", "file", 12, 4],
+      ["0/a", "file", 5, 5],
+      ["1", "file", 7, 6],
+      null,
+    ];
+    const list = gzipSync(lines.map((line) => JSON.stringify(line)).join("\n") + "\n");
+    await fetch(targets[0]!, { method: "PUT", body: "data" });
+    const body = seal(Buffer.from(key, "base64url"), list, 1, true);
+    await fetch(targets[1]!, { method: "PUT", body: new Uint8Array(body) });
+    agent.send({ type: "ack", id, ok: true, result: { ...done, indexChunks: 1 } });
+    await Bun.sleep(20);
+    expect(objects.size).toBe(2);
+
+    const tree = async (path: string) => {
+      const response = await backupRoutes.request(`/${payload.id}/tree?path=${encodeURIComponent(path)}`);
+      return (await response.json()) as BackupTree;
+    };
+    const root = await tree("");
+    expect(root.incomplete).toBe(true);
+    expect(root.entries).toEqual([
+      { name: "0", type: "folder", size: 47, files: 3, modifiedAt: 1000 },
+      { name: "1", type: "file", size: 7, files: 0, modifiedAt: 6000 },
+    ]);
+    expect((await tree("0")).entries.map(({ name, size }) => [name, size])).toEqual([["sub", 42], ["a", 5]]);
+    expect((await tree("0/sub")).entries.map(({ name }) => name)).toEqual(["deep", "ž\nb"]);
+    expect((await backupRoutes.request(`/${payload.id}`, { method: "DELETE" })).status).toBe(200);
+    expect(objects.size).toBe(0);
+  });
 
   test("compose files are read from the start of a backup", async () => {
     const path = "/srv/web/compose.yml";

@@ -5,6 +5,7 @@ import { agentHub } from "./agents/hub";
 import { startReleaseChecks } from "./agents/releases";
 import { auth, hasAccount } from "./auth/auth";
 import { startBackupChecks } from "./backups/jobs";
+import { startSchedules } from "./backups/schedules";
 import { COMMIT, VERSION } from "./build-info";
 import { withClientIp } from "./client-ip";
 import { runMigrations } from "./db/client";
@@ -59,6 +60,7 @@ startReleaseChecks();
 startImageChecks();
 startMaintenance();
 startBackupChecks();
+startSchedules();
 
 // As the first process of a container, Bun would ignore this and be killed after Docker's 10 seconds.
 process.on("SIGTERM", () => {
