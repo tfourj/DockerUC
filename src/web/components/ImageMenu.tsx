@@ -9,6 +9,7 @@ import {
   ExternalLink,
   EyeOff,
   Group,
+  Hash,
   MoreHorizontal,
   Play,
   RefreshCw,
@@ -373,6 +374,15 @@ export function ImageMenu({ image }: { image: ImageItem }) {
                   else change.mutate({ minAgeMinutes: age === null ? null : Number(age) });
                 }}
               />
+              {(image.version === null || image.showDigest !== null) && (
+                <ChoiceMenu
+                  icon={Hash}
+                  label="Show digest"
+                  value={image.showDigest === null ? null : image.showDigest ? "on" : "off"}
+                  options={[["on", "On"], ["off", "Off"]]}
+                  onChange={(value) => change.mutate({ showDigest: value === null ? null : value === "on" })}
+                />
+              )}
               <DropdownMenuItem onClick={() => change.mutate({ ignored: !image.ignored })}>
                 <BellOff />
                 {image.ignored ? "Stop ignoring" : "Ignore updates"}

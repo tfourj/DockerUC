@@ -154,6 +154,13 @@ function GeneralTab({ data, onSave }: { data: SettingsResponse; onSave: (p: Part
                 aria-label="Coolify names"
               />
             </SwitchRow>
+            <SwitchRow label="Show digests" help="For images without a version, instead of a tag like latest">
+              <Switch
+                checked={s.showDigests}
+                onCheckedChange={(showDigests) => setS({ ...s, showDigests })}
+                aria-label="Show digests"
+              />
+            </SwitchRow>
           </div>
         </CardContent>
         <CardFooter>

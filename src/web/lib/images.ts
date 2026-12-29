@@ -47,13 +47,14 @@ export function latestLabel(offer: Pick<ImageItem, "current" | "latest" | "level
 
 /** The settings that differ from the defaults, as "Minimum age: 12 hours". */
 export function describeSettings(settings: ServiceSettings): string[] {
-  const { ignored, policy, minAgeMinutes, prereleases, autoUpdate, backupMode } = settings;
+  const { ignored, policy, minAgeMinutes, prereleases, autoUpdate, backupMode, showDigest } = settings;
   const changes = [
     ignored && "Updates ignored",
     policy && `Update suggestions: ${TAG_POLICY_LABELS[policy]}`,
     minAgeMinutes !== null && `Minimum age: ${ageLabel(minAgeMinutes)}`,
     prereleases && "Pre-releases included",
     autoUpdate !== null && `Auto-update: ${autoUpdate ? "On" : "Off"}`,
+    showDigest !== null && `Show digest: ${showDigest ? "On" : "Off"}`,
     backupMode && `Back up first: ${BACKUP_MODE_LABELS[backupMode]}`,
   ];
   return changes.filter((change) => typeof change === "string");

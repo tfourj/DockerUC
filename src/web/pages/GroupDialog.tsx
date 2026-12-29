@@ -50,7 +50,7 @@ type FieldsProps = { value: ServiceSettings; onChange: (value: ServiceSettings) 
 
 function SettingsFields({ value, onChange }: FieldsProps) {
   const set = (patch: Partial<ServiceSettings>) => onChange({ ...value, ...patch });
-  const { autoUpdate, minAgeMinutes } = value;
+  const { autoUpdate, minAgeMinutes, showDigest } = value;
   return (
     <>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -87,6 +87,13 @@ function SettingsFields({ value, onChange }: FieldsProps) {
             <AgeInput label="Minimum age" value={minAgeMinutes} onChange={(next) => set({ minAgeMinutes: next })} />
           )}
         </div>
+        <Choice
+          id="group-digest"
+          label="Show digest"
+          value={showDigest === null ? null : showDigest ? "on" : "off"}
+          options={[["on", "On"], ["off", "Off"]]}
+          onChange={(next) => set({ showDigest: next === null ? null : next === "on" })}
+        />
       </div>
       <SwitchRow label="Include pre-releases">
         <Switch
@@ -171,11 +178,12 @@ const NO_SETTINGS: ServiceSettings = {
   minAgeMinutes: null,
   prereleases: false,
   ignored: false,
+  showDigest: null,
 };
 
 function settingsOf(group: SettingsGroup): ServiceSettings {
-  const { autoUpdate, backupMode, policy, minAgeMinutes, prereleases, ignored } = group;
-  return { autoUpdate, backupMode, policy, minAgeMinutes, prereleases, ignored };
+  const { autoUpdate, backupMode, policy, minAgeMinutes, prereleases, ignored, showDigest } = group;
+  return { autoUpdate, backupMode, policy, minAgeMinutes, prereleases, ignored, showDigest };
 }
 
 type FormProps = { group?: SettingsGroup; images: ImageItem[]; onClose: () => void };

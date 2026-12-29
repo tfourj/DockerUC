@@ -76,6 +76,7 @@ export type ServiceSettings = {
   minAgeMinutes: number | null;
   prereleases: boolean;
   ignored: boolean;
+  showDigest: boolean | null;
 };
 
 export type InstallableBuild = { digest: string; latest: string | null; ready: boolean };
@@ -299,6 +300,7 @@ export type AppSettings = {
   failedChecksBeforeAlert: number;
   groupUpdates: boolean;
   coolifyNames: boolean;
+  showDigests: boolean;
   eventRetentionDays: number;
   time: TimePreferences;
   templates: Record<string, { title: string; body: string }>;
