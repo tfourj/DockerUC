@@ -58,6 +58,8 @@
 | Minimum age | Yes | Optional | Optional | Optional | No |
 | Undoes a failed update | Yes | No | Optional | Yes | - |
 | Data backup before updates | Yes, S3 | Own script | No | Own script | - |
+| Daily backups | Yes, S3 | No | No | No | No |
+| Scripts around updates | JSON steps | Shell | Shell, after a check | Shell | Shell, after a check |
 | Swarm / Kubernetes | No | No | Both | Swarm | Both |
 
 Based on the documentation of each project in December 2026. Watchtower is the maintained fork.
