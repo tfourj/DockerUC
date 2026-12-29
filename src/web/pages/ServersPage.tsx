@@ -107,6 +107,32 @@ function Permissions({ agent }: { agent: Agent }) {
   );
 }
 
+/** Folders that scripts may add to backups, with the setting that changes them. */
+function ScriptFolders({ paths, mode }: { paths: string[]; mode: Agent["mode"] }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button type="button" className="max-w-full text-left">
+          {paths.map((path) => (
+            <span key={path} className="block wrap-anywhere">
+              {path}
+            </span>
+          ))}
+          {!paths.length && "None"}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-72">
+        <p className="font-medium">Folders scripts may add to backups</p>
+        <p>
+          {mode === "docker"
+            ? "Change them with DOCKERUC_BACKUP_PATHS on this agent"
+            : "Change them with dockeruc-agent allow-backup-paths"}
+        </p>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 function ServerMenu({ server, onEdit, onInstall }: { server: ServerItem; onEdit: () => void; onInstall: () => void }) {
   const { agent } = server;
   const ready = !!agent?.connected;
@@ -239,6 +265,14 @@ function ServerCard({ server, onEdit, onInstall }: { server: ServerItem; onEdit:
             <dd>
               <Permissions agent={agent} />
             </dd>
+            {agent.canBackup && agent.backupPaths && (
+              <>
+                <dt className="text-muted-foreground">Script folders</dt>
+                <dd className="min-w-0">
+                  <ScriptFolders paths={agent.backupPaths} mode={agent.mode} />
+                </dd>
+              </>
+            )}
             {facts.map(([name, value]) => (
               <div key={name} className="contents">
                 <dt className="text-muted-foreground">{name}</dt>

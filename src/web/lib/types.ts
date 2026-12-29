@@ -26,6 +26,8 @@ export type Agent = {
   canUpdate: boolean;
   /** Backups were allowed on the machine. */
   canBackup: boolean;
+  /** Folders that scripts may add to backups. Null when the agent is too old for that. */
+  backupPaths: string[] | null;
   keyFingerprint: string;
 };
 
