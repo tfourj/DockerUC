@@ -95,6 +95,16 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
+func TestStreamAfterAnother(t *testing.T) {
+	s := newStorage(t)
+	w, _ := NewWriter(t.Context(), make([]byte, 32), s.links)
+	w.First = 3
+	_, _ = w.Write([]byte("list"))
+	if err := w.Close(); err != nil || w.Chunks != 1 || len(s.objects["/3"]) == 0 || len(s.objects) != 1 {
+		t.Errorf("%d chunks, %d objects, %v", w.Chunks, len(s.objects), err)
+	}
+}
+
 func TestErrorsHideTheLink(t *testing.T) {
 	s := newStorage(t)
 	s.fail = 100

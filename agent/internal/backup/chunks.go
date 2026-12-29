@@ -124,6 +124,8 @@ type Writer struct {
 	aead  cipher.AEAD
 	ready []string
 	buf   []byte
+	// First is the number of the first object, for a stream that is stored after another one.
+	First int
 	// Chunks and Bytes are what was uploaded so far.
 	Chunks int
 	Bytes  int64
@@ -155,7 +157,7 @@ func (w *Writer) Write(data []byte) (int, error) {
 func (w *Writer) Close() error { return w.flush(true) }
 
 func (w *Writer) flush(last bool) error {
-	index := w.Chunks
+	index := w.First + w.Chunks
 	if len(w.ready) == 0 {
 		links, err := w.links(w.ctx, index, linkBatch)
 		if err != nil {

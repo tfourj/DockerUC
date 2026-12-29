@@ -99,8 +99,40 @@ func (b *backups) backup(ctx context.Context, payload json.RawMessage) (core.Rep
 	}
 	if writer != nil {
 		result["chunks"], result["size"] = writer.Chunks, writer.Bytes
+		indexChunks, err := b.saveIndex(ctx, command.ID, writer.Chunks, report.Index)
+		if err != nil {
+			// The backup itself is complete.
+			log.Printf("could not save the file list of the backup: %v", err)
+		}
+		result["indexChunks"] = indexChunks
 	}
 	return core.Reply{Result: result}, nil
+}
+
+// saveIndex stores the list of files behind the objects of a backup and returns how many objects it takes.
+func (b *backups) saveIndex(ctx context.Context, id string, first int, index []byte) (int, error) {
+	if len(index) == 0 {
+		return 0, nil
+	}
+	key, _, err := b.links(ctx, id, first, 1)
+	if err != nil {
+		return 0, err
+	}
+	writer, err := backup.NewWriter(ctx, key, func(ctx context.Context, from, count int) ([]string, error) {
+		_, links, err := b.links(ctx, id, from, count)
+		return links, err
+	})
+	if err != nil {
+		return 0, err
+	}
+	writer.First = first
+	if _, err := writer.Write(index); err != nil {
+		return 0, err
+	}
+	if err := writer.Close(); err != nil {
+		return 0, err
+	}
+	return writer.Chunks, nil
 }
 
 func (b *backups) restore(ctx context.Context, payload json.RawMessage) (core.Reply, error) {

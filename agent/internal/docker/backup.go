@@ -58,6 +58,8 @@ type BackupReport struct {
 	Skipped []string `json:"skipped"`
 	// Files are the paths of the compose files and .env files in it.
 	Files []string `json:"files"`
+	// Index lists what the sources hold, see listing.go.
+	Index []byte `json:"-"`
 }
 
 // systemPaths are never backed up or replaced, also when a container mounts them.
@@ -290,7 +292,8 @@ func (c *Client) Backup(ctx context.Context, opts BackupOptions, open openWriter
 		if len(files) == 0 {
 			return report, nil
 		}
-		return report, c.writeBackup(ctx, "", report.Sources, files, open)
+		err = c.writeBackup(ctx, "", &report, files, open)
+		return report, err
 	}
 	helper, err := c.createHelper(ctx, inside[0].Image, report.Sources, "")
 	if err != nil {
@@ -309,14 +312,17 @@ func (c *Client) Backup(ctx context.Context, opts BackupOptions, open openWriter
 		if err != nil {
 			return report, err
 		}
-		err = c.writeBackup(ctx, helper, report.Sources, files, open)
+		err = c.writeBackup(ctx, helper, &report, files, open)
 		return report, errors.Join(err, start())
 	}
-	return report, c.writeBackup(ctx, helper, report.Sources, files, open)
+	err = c.writeBackup(ctx, helper, &report, files, open)
+	return report, err
 }
 
-func (c *Client) writeBackup(ctx context.Context, helper string, sources []Source, files []File,
+// writeBackup writes the archive and adds the list of its files to the report.
+func (c *Client) writeBackup(ctx context.Context, helper string, report *BackupReport, files []File,
 	open openWriter) error {
+	listed := newListing()
 	out, err := open()
 	if err != nil {
 		return err
@@ -326,7 +332,7 @@ func (c *Client) writeBackup(ctx context.Context, helper string, sources []Sourc
 		return err
 	}
 	w := tar.NewWriter(zip)
-	if err := writeJSON(w, sourcesFile, sources); err != nil {
+	if err := writeJSON(w, sourcesFile, report.Sources); err != nil {
 		return err
 	}
 	if len(files) > 0 {
@@ -334,8 +340,8 @@ func (c *Client) writeBackup(ctx context.Context, helper string, sources []Sourc
 			return err
 		}
 	}
-	for i, source := range sources {
-		if err := c.readSource(ctx, helper, i, source, w); err != nil {
+	for i, source := range report.Sources {
+		if err := c.readSource(ctx, helper, i, source, w, listed); err != nil {
 			return err
 		}
 	}
@@ -345,7 +351,13 @@ func (c *Client) writeBackup(ctx context.Context, helper string, sources []Sourc
 	if err := zip.Close(); err != nil {
 		return err
 	}
-	return out.Close()
+	if err := out.Close(); err != nil {
+		return err
+	}
+	if len(report.Sources) > 0 {
+		report.Index = listed.close()
+	}
+	return nil
 }
 
 func writeJSON(w *tar.Writer, name string, value any) error {
@@ -361,7 +373,8 @@ func writeJSON(w *tar.Writer, name string, value any) error {
 }
 
 // readSource copies a volume from Docker's archive. Its files are named after the mount point, which is the index.
-func (c *Client) readSource(ctx context.Context, helper string, index int, source Source, w *tar.Writer) error {
+func (c *Client) readSource(ctx context.Context, helper string, index int, source Source, w *tar.Writer,
+	listed *listing) error {
 	// What is wrong with the storage comes from the writer and speaks for itself.
 	unreadable := func(err error) error {
 		return fmt.Errorf("could not read %s %s: %w", source.Kind, source.Name, err)
@@ -392,6 +405,7 @@ func (c *Client) readSource(ctx context.Context, helper string, index int, sourc
 			}
 			return err
 		}
+		listed.add(header)
 	}
 }
 

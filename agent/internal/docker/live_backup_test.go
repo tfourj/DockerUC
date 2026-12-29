@@ -91,6 +91,9 @@ func TestLiveBackup(t *testing.T) {
 		if !slices.Equal(report.Files, []string{file, env}) {
 			t.Errorf("got files %v", report.Files)
 		}
+		if list := unzip(t, report.Index); !strings.Contains(list, `/sub/deep/x","file",2,`) {
+			t.Errorf("the list of files is incomplete: %.500s", list)
+		}
 		return out
 	}
 
