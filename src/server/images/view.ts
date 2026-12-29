@@ -23,7 +23,7 @@ export function isUpdating(update: ServiceUpdateRow | null, now = Date.now()): b
 /** What the registry offers, as far as the settings of the service allow it. */
 function remoteOf({ image, settings, update }: ServiceRow) {
   if (!image) return null;
-  const { minAgeMinutes, failedChecksBeforeAlert, tagPolicy } = getSettings();
+  const { minAgeMinutes, failedChecksBeforeAlert, tagPolicy, showDigests } = getSettings();
   const { policy, prereleases, ignored } = settings;
   const tags = image.newer.map(({ tag }) => tag);
   const { minors, majors } = newerTags(image.tag, tags, policy ?? tagPolicy, prereleases);
@@ -36,6 +36,7 @@ function remoteOf({ image, settings, update }: ServiceRow) {
     prereleases,
     skipped: update?.skipped ?? [],
     minAgeMinutes: settings.minAgeMinutes ?? minAgeMinutes,
+    showDigest: settings.showDigest ?? showDigests,
     failing: image.failures >= failedChecksBeforeAlert,
   };
 }

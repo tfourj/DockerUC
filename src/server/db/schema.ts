@@ -239,6 +239,7 @@ const serviceSettings = () => ({
   minAgeMinutes: integer(),
   prereleases: bool().notNull().default(false),
   ignored: bool().notNull().default(false),
+  showDigest: bool(),
 });
 
 /** Services in a group use its settings instead of their own. */

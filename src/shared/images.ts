@@ -340,6 +340,8 @@ export type RemoteImage = {
   digestSince: Date | null;
   /** Minutes a release has to be out before it is reported. */
   minAgeMinutes: number;
+  /** Name builds without a version by their short digest. */
+  showDigest?: boolean;
 };
 
 /** waiting: not old enough yet. prerelease: the tag moved to a pre-release. */
@@ -413,6 +415,17 @@ export function stayedLongEnough({ since, seenAt }: PastBuild, minAgeMinutes: nu
   return seenAt - since >= (minAgeMinutes * MINUTE) / 2;
 }
 
+/** How a build is shown: its version, else the digest if wanted, else the tag it was pulled by. */
+export function buildName(
+  { version, tag, digest }: { version: string | null; tag: string | null; digest?: string },
+  showDigest = false,
+): string | null {
+  return version ?? ((showDigest && shortDigest(digest)) || tag);
+}
+
+const installedName = ({ version, tag, digests }: InstalledImage, showDigest?: boolean) =>
+  buildName({ version, tag, digest: digests[0] }, showDigest);
+
 type Candidate = Omit<Offer, "status" | "readyAt"> & { since: number | null; prerelease?: boolean };
 
 /**
@@ -456,9 +469,10 @@ function buildsAfter(installed: InstalledImage, remote: RemoteImage): Candidate[
   const usable = past.filter((build) => {
     return !build.gone && stayedLongEnough(build, minAgeMinutes) && !(stableOnly && isPrerelease(build.version));
   });
-  const current = installed.version ?? installed.tag;
-  const candidate = (target: string, latest: string | null, since: number | null): Candidate => {
-    return { level: "rebuild", current, latest, target, since, prerelease: stableOnly && isPrerelease(latest) };
+  const current = installedName(installed, remote.showDigest);
+  const candidate = (target: string, version: string | null, since: number | null): Candidate => {
+    const latest = buildName({ version, tag: null, digest: target }, remote.showDigest);
+    return { level: "rebuild", current, latest, target, since, prerelease: stableOnly && isPrerelease(version) };
   };
   return [
     candidate(digest, version, digestSince?.getTime() ?? null),
@@ -485,7 +499,7 @@ export function evaluateImage(
   remote: RemoteImage | null,
   now = Date.now(),
 ): Evaluation {
-  const current = installed.version ?? installed.tag;
+  const current = installedName(installed, remote?.showDigest);
   const result = (status: ImageStatus, extra: Partial<Evaluation> = {}): Evaluation => ({
     status,
     level: null,

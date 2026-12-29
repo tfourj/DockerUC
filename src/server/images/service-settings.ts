@@ -16,6 +16,7 @@ export const serviceSettingsSchema = z.object({
   minAgeMinutes: z.number().int().min(0).max(MAX_AGE_MINUTES).nullable(),
   prereleases: z.boolean(),
   ignored: z.boolean(),
+  showDigest: z.boolean().nullable(),
 });
 
 export type ServiceSettings = z.infer<typeof serviceSettingsSchema>;
@@ -27,13 +28,33 @@ export const DEFAULT_SERVICE_SETTINGS: ServiceSettings = {
   minAgeMinutes: null,
   prereleases: false,
   ignored: false,
+  showDigest: null,
 };
 
 /** The settings that count for a service: those of its group, else its own. */
 export function settingsOf(update: ServiceUpdateRow | null, group: GroupRow | null): ServiceSettings {
-  const { autoUpdate, backupMode, policy, minAgeMinutes, prereleases, ignored } =
+  const { autoUpdate, backupMode, policy, minAgeMinutes, prereleases, ignored, showDigest } =
     group ?? update ?? DEFAULT_SERVICE_SETTINGS;
-  return { autoUpdate, backupMode, policy, minAgeMinutes, prereleases, ignored };
+  return { autoUpdate, backupMode, policy, minAgeMinutes, prereleases, ignored, showDigest };
+}
+
+type ServiceId = Pick<ServiceUpdateRow, "serverId" | "project" | "service">;
+
+/** Whether a service shows digests where its image states no version. */
+export function showsDigest({ serverId, project, service }: ServiceId): boolean {
+  const row = db
+    .select({ update: serviceUpdates, group: settingsGroups })
+    .from(serviceUpdates)
+    .leftJoin(settingsGroups, eq(settingsGroups.id, serviceUpdates.groupId))
+    .where(
+      and(
+        eq(serviceUpdates.serverId, serverId),
+        eq(serviceUpdates.project, project),
+        eq(serviceUpdates.service, service),
+      ),
+    )
+    .get();
+  return settingsOf(row?.update ?? null, row?.group ?? null).showDigest ?? getSettings().showDigests;
 }
 
 /** What versions to look for, and how old one has to be. */

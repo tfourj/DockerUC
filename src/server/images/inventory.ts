@@ -3,13 +3,14 @@ import { db } from "../db/client";
 import { containers, images, servers, serviceUpdates } from "../db/schema";
 import { list, queueGrouped, unique } from "../event-groups";
 import { emitEvent, type EmitInput } from "../events";
-import { imageKey, imageVersion, parseImageRef, shortDigest } from "../../shared/images";
+import { buildName, imageKey, imageVersion, parseImageRef, shortDigest } from "../../shared/images";
 import { isExcluded } from "../../shared/exclude";
 import { serviceLabel, withoutDeployment } from "../../shared/names";
 import { compareNames } from "../../shared/sort";
 import type { Inventory, InventoryItem } from "../../shared/images";
 import { queueImageChecks } from "./checker";
 import { namesOf } from "./names";
+import { showsDigest } from "./service-settings";
 import { knownVersion } from "./view";
 
 const SOURCE_LABEL = "org.opencontainers.image.source";
@@ -46,12 +47,12 @@ function toRow(serverId: string, item: InventoryItem) {
 type Row = ReturnType<typeof toRow>;
 type Existing = typeof containers.$inferSelect;
 
-type Updated = { serverId: string; serverName: string; before: Existing; after: Row };
+type Updated = { serverId: string; serverName: string; before: Existing; after: Row; showDigest: boolean };
 
-function versions({ before, after }: Pick<Updated, "before" | "after">) {
-  const current = before.version ?? before.tag ?? shortDigest(before.imageId);
-  const latest = after.version ?? after.tag ?? shortDigest(after.imageId);
-  return { current, latest };
+function versions({ before, after, showDigest }: Updated) {
+  const name = ({ version, tag, digests, imageId }: Existing | Row) =>
+    buildName({ version, tag, digest: digests[0] }, showDigest) ?? shortDigest(imageId);
+  return { current: name(before), latest: name(after) };
 }
 
 /** The event for services that got the same update, usually on several servers. */
@@ -196,7 +197,9 @@ export function saveInventory(serverId: string, inventory: Inventory, now = new 
       data: { server: server.name },
     });
   }
-  for (const change of updated) queueUpdated({ serverId, serverName: server.name, ...change });
+  for (const change of updated) {
+    queueUpdated({ serverId, serverName: server.name, ...change, showDigest: showsDigest(change.after) });
+  }
   queueImageChecks([...imagesInUse.keys()], { onlyNew: true });
 }
 

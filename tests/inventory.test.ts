@@ -51,10 +51,42 @@ beforeEach(() => {
   db.delete(images).run();
   db.delete(servers).run();
   serverId = db.insert(servers).values({ name: "nas" }).returning().get().id;
-  updateSettings({ groupUpdates: true });
+  updateSettings({ groupUpdates: true, showDigests: false });
 });
 
 describe("inventory", () => {
+  test("images without a version show their tag, or their short digest when turned on", () => {
+    const plain = (digest: string) => item({ env: {}, imageId: digest, digests: [digest] });
+    const seen = () => {
+      report([plain(OLD)]);
+      checked({ digest: NEW, digestSince: new Date(0) });
+      const [image] = listImages(serverId);
+      return [image!.current, image!.latest];
+    };
+    const updated = () => {
+      report([plain(OLD)]);
+      flushGroups();
+      db.delete(events).run();
+      report([plain(NEW)]);
+      flushGroups();
+      const { current, latest } = eventsOf("image_updated")[0]!.data!;
+      return [current, latest];
+    };
+    expect(seen()).toEqual(["latest", null]);
+    expect(updated()).toEqual(["latest", "latest"]);
+    updateSettings({ showDigests: true });
+    expect(seen()).toEqual(["a".repeat(12), "b".repeat(12)]);
+    expect(updated()).toEqual(["a".repeat(12), "b".repeat(12)]);
+    // A service can differ from the setting, and a known version always wins.
+    saveServiceUpdate({ serverId, project: "web", service: "nginx" }, { showDigest: false });
+    expect(seen()).toEqual(["latest", null]);
+    updateSettings({ showDigests: false });
+    saveServiceUpdate({ serverId, project: "web", service: "nginx" }, { showDigest: true });
+    expect(updated()).toEqual(["a".repeat(12), "b".repeat(12)]);
+    report([item()]);
+    expect(listImages(serverId)[0]!.current).toBe("1.27.3");
+  });
+
   test("adds, changes and removes services", () => {
     report([item(), item({ service: "db", image: "postgres:16" })]);
     expect(listImages(serverId).map((i) => i.service)).toEqual(["db", "nginx"]);
