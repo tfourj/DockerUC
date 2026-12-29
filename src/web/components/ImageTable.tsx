@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import { Layers } from "lucide-react";
+import { Layers, SlidersHorizontal } from "lucide-react";
 import { shortDigest } from "@shared/images";
 import { ToneBadge } from "@/components/common";
 import { ImageMenu } from "@/components/ImageMenu";
@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatDateTime, timeAgo } from "@/lib/format";
-import { latestLabel, LEVEL_LABELS, STATUS_LABELS, STATUS_TONES } from "@/lib/images";
+import { changedSettings, latestLabel, LEVEL_LABELS, STATUS_LABELS, STATUS_TONES } from "@/lib/images";
 import type { ImageItem, ImageOffer } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -79,12 +79,34 @@ function StatusCell({ image }: { image: ImageItem }) {
   );
 }
 
+/** Marks an image whose settings differ from the defaults, and lists them on hover. */
+function ChangedMark({ image }: { image: ImageItem }) {
+  const changes = changedSettings(image);
+  if (!changes.length) return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button type="button" aria-label={`Changed settings of ${image.serviceName}`}>
+          <SlidersHorizontal className="text-info size-3.5" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>
+        <p className="font-medium">Changed settings</p>
+        {changes.map((change) => (
+          <p key={change}>{change}</p>
+        ))}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 function ImageRow({ image }: { image: ImageItem }) {
   return (
     <TableRow>
       <TableCell className="pl-6">
         <div className="flex flex-wrap items-center gap-2 font-medium">
           <span title={image.service}>{image.serviceName}</span>
+          <ChangedMark image={image} />
           {image.replicas > 1 && <span className="text-muted-foreground text-xs">×{image.replicas}</span>}
           {image.state !== "running" && <Badge variant="secondary">{image.state}</Badge>}
         </div>

@@ -16,6 +16,7 @@ import {
   SkipForward,
   Square,
   Tag,
+  Undo2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { BACKUP_MODE_LABELS, BACKUP_MODES, type BackupMode } from "@shared/backups";
@@ -38,7 +39,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { api } from "@/lib/api";
-import { latestLabel } from "@/lib/images";
+import { changedSettings, latestLabel } from "@/lib/images";
 import { useAction } from "@/lib/mutations";
 import type { ImageItem, ImageOffer } from "@/lib/types";
 
@@ -191,6 +192,38 @@ function SkipItem({ offer, onSkip }: { offer: ImageOffer; onSkip: (skipped: bool
   );
 }
 
+function ResetItem({ image, onClosed }: { image: ImageItem; onClosed: () => void }) {
+  const changes = changedSettings(image);
+  const reset = useAction(() => api.post(`/images/${image.id}/reset`), {
+    invalidate: [["images"], ["servers"], ["overview"]],
+    success: `Settings of ${image.serviceName} reset`,
+  });
+  if (!changes.length) return null;
+  return (
+    <ConfirmAction
+      onClosed={onClosed}
+      trigger={
+        <DropdownMenuItem onSelect={(e) => e.preventDefault()}>
+          <Undo2 />
+          Reset settings
+        </DropdownMenuItem>
+      }
+      title={`Reset the settings of ${image.serviceName}?`}
+      description={
+        `The defaults apply again. Except for auto-update and backups, this is for ${image.image} on every server.`
+      }
+      confirmLabel="Reset"
+      onConfirm={() => reset.mutateAsync(undefined).catch(() => {})}
+    >
+      <ul className="bg-muted/50 rounded-md border p-3 text-sm">
+        {changes.map((change) => (
+          <li key={change}>{change}</li>
+        ))}
+      </ul>
+    </ConfirmAction>
+  );
+}
+
 /** Actions for an image. Except for those on its containers and excluding, they apply on every server that uses it. */
 export function ImageMenu({ image }: { image: ImageItem }) {
   const key = image.imageKey;
@@ -305,6 +338,7 @@ export function ImageMenu({ image }: { image: ImageItem }) {
               </DropdownMenuCheckboxItem>
             </>
           )}
+          <ResetItem image={image} onClosed={() => setOpen(false)} />
           {key && <DropdownMenuSeparator />}
           <DropdownMenuSub>
             <DropdownMenuSubTrigger>

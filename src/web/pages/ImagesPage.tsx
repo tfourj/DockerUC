@@ -9,15 +9,17 @@ import { ImageTable } from "@/components/ImageTable";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
-import { STATUS_LABELS } from "@/lib/images";
+import { changedSettings, STATUS_LABELS } from "@/lib/images";
 import { useAction } from "@/lib/mutations";
 import type { ImageItem, ImagesResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const ALL = "all";
+/** Shows images with settings of their own instead of a status. */
+const CHANGED = "changed";
 const STATUSES: ImageStatus[] = [
   "update",
   "suggestion",
@@ -152,7 +154,8 @@ function ImagesView({ serverId }: { serverId: string | null }) {
   const search = q.trim().toLowerCase();
   const shown = images.filter((image) => {
     const texts = [image.projectName, image.serviceName, image.project, image.service, image.image];
-    return (status === ALL || image.status === status) && texts.some((text) => text.toLowerCase().includes(search));
+    const matches = status === CHANGED ? changedSettings(image).length > 0 : image.status === status;
+    return (status === ALL || matches) && texts.some((text) => text.toLowerCase().includes(search));
   });
   // Without a server, a search or status looks through all of them.
   const boxes = !serverId && !search && status === ALL;
@@ -193,6 +196,8 @@ function ImagesView({ serverId }: { serverId: string | null }) {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value={ALL}>Any status</SelectItem>
+            <SelectItem value={CHANGED}>Changed settings</SelectItem>
+            <SelectSeparator />
             {STATUSES.map((value) => (
               <SelectItem key={value} value={value}>
                 {STATUS_LABELS[value]}

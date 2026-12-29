@@ -84,7 +84,8 @@ DockerUC is reachable from outside.
 DockerUC asks the registries itself, every 6 hours by default, so the servers need no registry access for checks.
 Images used by several servers are checked once.
 
-**Images** shows a box for each server, which opens its services, those with an update first. A search or status looks through all servers.
+**Images** shows a box for each server, which opens its services, those with an update first. A search or status
+looks through all servers.
 
 Coolify gives its projects random ids. With agent 0.3.1 or newer, DockerUC shows the names of the resources instead,
 in messages too. Turn off **Coolify names** in **Settings → General** to see the ids. Patterns to exclude projects
@@ -116,6 +117,9 @@ suggestion**, which each channel can turn off.
 **Minimum age** in **Settings → General** (1 day by default) holds back an update until it is that old, in minutes,
 hours or days. The image menu changes it for one image. A newer release starts the wait again. For moving tags like
 `latest`, the age counts from when DockerUC saw the tag move.
+
+Images with settings of their own have a blue icon, hover it to see them. **Changed settings** in the status filter
+lists them, and **Reset settings** in the image menu brings back the defaults.
 
 Pre-releases such as `1.29.0-rc.0` are not reported unless you turn on **Include pre-releases** in the image menu or
 already run one. DockerUC cannot stop `docker compose pull` from fetching a pre-release behind `latest`; use a version
@@ -201,8 +205,8 @@ left out. **Partly saved** means something was left out, hover it to see what.
 
 The compose files and the `.env` next to them are always included, also for projects without data, which show
 **Compose only**. The paper icon shows the compose files with passwords and other values hidden, and never the content
-of `.env`. The originals can only be [read on the machine](#read-a-saved-file) that runs DockerUC. A restore does not write them back, except for the
-version of an image. This needs agent 0.3.2 or newer.
+of `.env`. The originals can only be [read on the machine](#read-a-saved-file) that runs DockerUC. A restore does
+not write them back, except for the version of an image. This needs agent 0.3.2 or newer.
 
 **Verify** downloads a backup to DockerUC and checks that every part is there, unchanged and can be decrypted. It needs
 no agent and changes nothing. A damaged backup is also sent as **Backup or restore failed**.
