@@ -23,6 +23,7 @@
 - Agent connection encrypted end to end, also over plain HTTP
 - Agents only read from Docker unless you allow container updates or backups on a server
 - Docker Hub, GHCR, Quay, LSCR and any other registry, with sign-ins for private images
+- Settings per service, or shared by custom groups of services across servers
 - Minimum age for updates, and pre-releases left out even when `latest` points at one
 - Exclude containers and images per server, with a preset for Coolify
 - Skip a version, ignore an image or choose which updates to follow for each one

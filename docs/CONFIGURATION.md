@@ -106,7 +106,7 @@ always use the ids.
 
 Newer versions are searched among tags of the same form, so `16.4-alpine` is compared with `17.0-alpine` and not with
 `17.0`. **Update suggestions shown** in **Settings → General** limits them to the same major or minor version, or
-turns them off. The image menu changes it for one image. Tags without a version, like `latest`, are followed by
+turns them off. The image menu changes it for one service. Tags without a version, like `latest`, are followed by
 digest; their version is read from the image, or from a version tag with the same digest.
 
 Newer version tags are only suggestions: they do not count as updates and are never installed automatically.
@@ -115,17 +115,26 @@ skipped. Use a tag that moves, like `18-alpine`, to get minor versions as update
 suggestion**, which each channel can turn off.
 
 **Minimum age** in **Settings → General** (1 day by default) holds back an update until it is that old, in minutes,
-hours or days. The image menu changes it for one image. A newer release starts the wait again. For moving tags like
+hours or days. The image menu changes it for one service. A newer release starts the wait again. For moving tags like
 `latest`, the age counts from when DockerUC saw the tag move.
 
-Images with settings of their own have a blue icon, hover it to see them. **Changed settings** in the status filter
+Services with settings of their own have a blue icon, hover it to see them. **Changed settings** in the status filter
 lists them, and **Reset settings** in the image menu brings back the defaults.
 
 Pre-releases such as `1.29.0-rc.0` are not reported unless you turn on **Include pre-releases** in the image menu or
 already run one. DockerUC cannot stop `docker compose pull` from fetching a pre-release behind `latest`; use a version
 tag like `1.28.4` for images where that happens.
 
-Changes made in the image menu apply on every server that uses the image.
+Changes made in the image menu apply to that service on that server only.
+
+### Groups
+
+Services in a group share their settings: automatic updates, backup before updates, update suggestions, minimum age,
+pre-releases and ignored updates. Add a group in **Settings → Groups** and pick its services, from any server. A service
+is in one group at most; **Group** in the image menu changes it.
+
+Changing one of these settings in the image menu of a service in a group changes it for the whole group. Skipping an
+update still counts for that service only. A service that leaves its group gets the settings back it had before.
 
 ### Update containers
 
