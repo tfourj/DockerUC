@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type { BackupImage, BackupMode, BackupSource, BackupStatus, VerifyResult } from "../../shared/backups";
 import type { CheckFailure, CheckReason } from "../../shared/checks";
+import type { ScriptService, ScriptStep, ScriptVars } from "../../shared/scripts";
 import type { NewerTag, PastBuild, TagPolicy } from "../../shared/images";
 
 const now = sql`(unixepoch() * 1000)`;
@@ -161,6 +162,8 @@ export const agents = sqliteTable("agents", {
   canControl: bool().notNull().default(false),
   /** Backups were allowed on the machine. The server cannot change this. */
   canBackup: bool().notNull().default(false),
+  /** Folders that scripts may add to backups, as allowed on the machine. Null for agents that cannot select files. */
+  backupPaths: text({ mode: "json" }).$type<string[]>(),
 });
 
 export const enrollmentTokens = sqliteTable("enrollment_tokens", {
@@ -305,6 +308,9 @@ export const backups = sqliteTable(
     images: text({ mode: "json" }).$type<BackupImage[]>().notNull(),
     /** The update that waits for this backup. */
     update: text({ mode: "json" }).$type<{ service: string; image: string; digest: string; tag?: string } | null>(),
+    /** Folders and patterns that scripts added or left out. */
+    include: text({ mode: "json" }).$type<string[]>().notNull().default([]),
+    exclude: text({ mode: "json" }).$type<string[]>().notNull().default([]),
     /** Made by the daily schedule of its project. */
     scheduled: bool().notNull().default(false),
     error: text(),
@@ -354,6 +360,50 @@ export const backupSchedules = sqliteTable(
   },
   (t) => [uniqueIndex("backup_schedules_scope_idx").on(t.serverId, t.project, t.service)],
 );
+
+/** Steps that run around the updates or backups of a project, see src/shared/scripts.ts. */
+export const scripts = sqliteTable(
+  "scripts",
+  {
+    id: uuid(),
+    serverId: text()
+      .notNull()
+      .references(() => servers.id, { onDelete: "cascade" }),
+    project: text().notNull(),
+    /** Only set without Compose. */
+    service: text().notNull(),
+    name: text().notNull(),
+    enabled: bool().notNull().default(true),
+    /** JSON as it was written. */
+    content: text().notNull(),
+    lastRunAt: ts(),
+    /** Why the last run failed, null when it worked. */
+    lastError: text(),
+    createdAt: ts().notNull().default(now),
+  },
+  (t) => [index("scripts_scope_idx").on(t.serverId, t.project)],
+);
+
+/** An update or backup with scripts that is not over yet. Kept here, so that a restart leaves nothing stopped. */
+export const scriptRuns = sqliteTable("script_runs", {
+  id: uuid(),
+  serverId: text()
+    .notNull()
+    .references(() => servers.id, { onDelete: "cascade" }),
+  project: text().notNull(),
+  service: text().notNull(),
+  /** Null for an update. */
+  backupId: text(),
+  /** main: the agent works on the update or backup. */
+  phase: text().$type<"before" | "main" | "after">().notNull(),
+  /** The scripts as they were at the start. */
+  plan: text({ mode: "json" }).$type<ScriptPlan[]>().notNull(),
+  /** Services that a script stopped and that have to run again. */
+  stopped: text({ mode: "json" }).$type<ScriptService[]>().notNull().default([]),
+  startedAt: ts().notNull().default(now),
+});
+
+export type ScriptPlan = { id: string; vars: ScriptVars } & Record<"before" | "after" | "failed", ScriptStep[]>;
 
 /** What the registry offers for an image tag, shared by every server that uses it. */
 export const images = sqliteTable("images", {

@@ -99,6 +99,16 @@ const SAMPLES: Record<EventType, Sample> = {
     message: "Could not back up web on nas: the storage returned HTTP 403 AccessDenied",
     vars: { project: "web", error: "the storage returned HTTP 403 AccessDenied" },
   },
+  script_message: {
+    title: "restart after database on nas",
+    message: "db on nas was updated",
+    vars: { project: "web", service: "db" },
+  },
+  script_failed: {
+    title: "Script restart after database failed on nas",
+    message: "restart after database on nas: could not restart worker: agent is not connected",
+    vars: { project: "web", error: "could not restart worker: agent is not connected" },
+  },
   image_check_failed: {
     title: "Could not check ghcr.io/example/app:latest",
     message: "Could not check ghcr.io/example/app:latest: access denied",
