@@ -11,7 +11,7 @@ export const appSettingsSchema = z.object({
   imageCheckMinutes: z.number().int().min(15).max(10_080).default(360),
   /** Which newer version tags count, unless an image overrides it. */
   tagPolicy: z.enum(TAG_POLICIES).default("major"),
-  /** Minutes without a newer release before an update is reported, unless an image overrides it. */
+  /** Minutes a release has to be out before it is reported, unless a service or group overrides it. */
   minAgeMinutes: z.number().int().min(0).max(MAX_AGE_MINUTES).default(1440),
   /** Failed checks in a row before an image counts as failing and is notified. */
   failedChecksBeforeAlert: z.number().int().min(1).max(20).default(4),

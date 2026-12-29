@@ -115,7 +115,7 @@ function GeneralTab({ data, onSave }: { data: SettingsResponse; onSave: (p: Part
               </SelectContent>
             </Select>
           </Field>
-          <Field label="Minimum age" htmlFor="min-age" help="Restarts when a newer release comes out">
+          <Field label="Minimum age" htmlFor="min-age" help="Each release waits on its own">
             <AgeInput id="min-age" value={s.minAgeMinutes} onChange={(v) => setS({ ...s, minAgeMinutes: v })} />
           </Field>
           <NumberField
