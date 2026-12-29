@@ -75,9 +75,9 @@ Without own values, both secrets are generated into `/data/secrets.json`, next t
 ## If something is taken over
 
 **Your login:** an attacker can do what you can: see your images, install updates, restore old backups, and stop
-containers where updates are allowed. They cannot read saved passwords, `.env` files or the content of backups. They
-can make the server send requests to addresses it can reach, and can send the saved token of a channel to another
-address by changing the channel's server.
+containers where updates are allowed. They cannot read saved passwords, `.env` files or the content of backups, only
+the names of files in them. They can make the server send requests to addresses it can reach, and can send the saved
+token of a channel to another address by changing the channel's server.
 
 **The DockerUC server:** an attacker with control of the process or of `/data` and its secrets can read everything
 stored there, including the backups. On a machine that allows nothing, they only see image and container details. With

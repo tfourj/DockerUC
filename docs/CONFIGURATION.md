@@ -203,18 +203,20 @@ Coolify runs and updates itself. Apps deployed with Coolify stay listed.
 
 ## Backups
 
-DockerUC can save a Compose project to an S3 storage before it updates one of its services, and restore it later.
+DockerUC can save a Compose project to an S3 storage every day and before it updates one of its services, and restore it
+later. **Backups** has a tab for each kind, and one for those made by hand.
 
 1. Add the storage in **Settings → Backups**. Your servers upload directly, so they must reach the endpoint too.
 2. Allow it on each machine: set `DOCKERUC_ALLOW_BACKUPS: "true"` in the agent's environment, or run
    `dockeruc-agent allow-backups on` and restart the service. **Allow backups** in the install dialog does it for new
    agents. This needs agent 0.3.0 or newer.
-3. Turn on **Back up before updates** under **Edit** in the server menu. **Back up first** in the image menu overrides
+3. For daily backups, press **Add daily backup** in **Backups** and choose projects, see [below](#daily-backups).
+4. For updates, turn on **Back up before updates** under **Edit** in the server menu. **Back up first** in the image menu overrides
    it for one service.
 
 The dots in **Servers** show whether updates and backups are allowed on a machine.
 
-If the backup fails, nothing is updated. **Back up now** in **Backups** makes one by hand.
+If the backup before an update fails, nothing is updated. **Back up now** under **By hand** makes one at any time.
 
 By default containers keep running during a backup. Files are then copied while they change, and a database may not
 start from such a copy. Use **Stop containers during the backup** for databases; they start again as soon as the
@@ -229,6 +231,9 @@ The compose files and the `.env` next to them are always included, also for proj
 of `.env`. The originals can only be [read on the machine](#read-a-saved-file) that runs DockerUC. A restore does
 not write them back, except for the version of an image. This needs agent 0.3.2 or newer.
 
+The folder icon shows the names and sizes of all saved files, folder by folder. Their content is never shown. This needs
+an agent newer than 0.3.2 when the backup is made.
+
 **Verify** downloads a backup to DockerUC and checks that every part is there, unchanged and can be decrypted. It needs
 no agent and changes nothing. A damaged backup is also sent as **Backup or restore failed**.
 
@@ -239,6 +244,24 @@ automatically. The project must still exist on the server with the same images i
 Backups are encrypted with AES-256-GCM and a key made from `ENCRYPTION_SECRET` for each one before they leave the
 server, so keep that secret somewhere else too. Agents only get temporary links, never the storage credentials. Of
 DockerUC itself only the compose files are saved; save its `/data` volume another way. Older backups made before updates are deleted, those made by hand stay.
+
+### Daily backups
+
+Each project has its own time, in the timezone from **Settings → General** or else `TZ`, and its own numbers of backups
+to keep:
+
+| Backups to keep | Default | Keeps                                   |
+| --------------- | ------- | --------------------------------------- |
+| Latest          | 5       | The newest, also from the same day      |
+| Daily           | 30      | The newest of each day                  |
+| Weekly          | 8       | The newest of each week, from Monday    |
+| Monthly         | 5       | The newest of each month                |
+
+A backup stays as long as one rule keeps it. Days, weeks and months without a backup do not count. New numbers apply after
+the next backup of the project.
+
+A server makes one backup at a time. When it is busy or offline, a backup starts as soon as it can, and after 6 hours of
+waiting **Backup or restore failed** is sent once. Removing the schedule or the server keeps its backups.
 
 ## Private registries
 

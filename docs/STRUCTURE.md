@@ -11,7 +11,7 @@ DockerUC/
 ├── src/
 │   ├── shared/                      Code used by both server and UI
 │   │   ├── images.ts                Image names, version tags, tag policies, update status
-│   │   ├── backups.ts               Backup modes and types
+│   │   ├── backups.ts               Backup modes, kinds, retention and types
 │   │   ├── names.ts                 Names shown for services, with those from Coolify
 │   │   ├── exclude.ts               Patterns for services a server leaves out
 │   │   ├── checks.ts                Reasons and failures of image check runs
@@ -34,7 +34,7 @@ DockerUC/
 │   │   ├── agents/                  Agent protocol, enrollment, WebSocket hub, release checks
 │   │   ├── registry/                Registry API client and sign-in
 │   │   ├── images/                  Reported images, scheduled checks, update alerts, container updates
-│   │   ├── backups/                 S3 storage, backup and restore jobs, verification, compose files without secrets
+│   │   ├── backups/                 S3 storage, backup and restore jobs, daily schedules, retention, verification, file lists
 │   │   ├── notify/                  Channel config, providers, templates, delivery retries
 │   │   └── routes/                  REST API for the UI and public agent endpoints
 │   └── web/                         React UI
@@ -43,7 +43,7 @@ DockerUC/
 │       └── pages/                   Dashboard, Servers, Images, Checks, Backups, Events, Channels, Logs, Settings, auth
 ├── agent/                           Go agent with its image and its install and uninstall scripts
 │   ├── internal/core/               Pairing, encrypted connection, commands, updates, service file
-│   ├── internal/docker/             Docker API client, image inventory, container updates, backups, restore
+│   ├── internal/docker/             Docker API client, image inventory, container updates, backups, file lists, restore
 │   ├── internal/backup/             Encrypted upload and download through signed links
 │   └── cmd/dockeruc-agent/          Agent command and its handlers
 ├── tests/                           bun test suites

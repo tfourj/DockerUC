@@ -30,7 +30,8 @@
 - Alerts for new updates, installed updates, failed checks and unreachable servers
 - Optional automatic container updates, undone when the new build does not start
 - Install minor and major versions by hand, with the compose file kept in step
-- Optional encrypted S3 backups of a project before its update, with restore
+- Optional encrypted S3 backups of a project every day or before its update, with restore
+- Daily, weekly and monthly backups to keep per project, and a file explorer for each backup
 - Start, stop and restart containers
 - DockerUC and its agents can update themselves
 - Custom message templates

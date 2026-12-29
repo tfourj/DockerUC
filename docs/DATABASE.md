@@ -85,13 +85,18 @@ is sent once.
 | -------------------------- | ------------------------------------------------------------ |
 | `status`                   | `running`, `done`, `failed` or `restoring`                   |
 | `path`, `chunks`, `size`   | Folder in the storage and the objects in it                  |
+| `index_chunks`             | Objects after those, which hold the list of its files        |
 | `sources`, `skipped`       | Volumes and folders that were saved or left out              |
 | `files`                    | Paths of the compose files and `.env` files in it            |
 | `images`                   | Builds the services ran, for a restore                       |
-| `update`                   | Update that waited for it, null when made by hand            |
+| `update`, `scheduled`      | Update that waited for it, or whether it is a daily backup   |
 | `restored_at`, `restore_error` | Last restore                                             |
 | `verified_at`, `verify_result`, `verify_error` | Last check: `ok`, `damaged` or `unknown`   |
 | `unpacked_size`            | Size of the data in it, known once verified                  |
+
+**`backup_schedules`** one row per project with daily backups: `time`, `stop`, `folders`, and `keep_last`, `keep_daily`,
+`keep_weekly` and `keep_monthly`. Runs planned up to `handled_at` are done. `error` is why a run that is due could not
+start, `notified` whether that was sent.
 
 ## Events and delivery
 
