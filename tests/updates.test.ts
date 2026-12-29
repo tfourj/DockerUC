@@ -38,6 +38,9 @@ const report = (...items: InventoryItem[]) => saveInventory(serverId, { dockerVe
 /** Pretends the registry was asked. */
 const offer = (set: Partial<typeof images.$inferInsert>) =>
   db.update(images).set({ checkedAt: new Date(), digestSince: new Date(Date.now() - 3 * DAY), ...set }).run();
+const newer = (...tags: string[]) => tags.map((tag) => ({ tag, since: 0 }));
+/** Changes the settings of nginx. */
+const own = (set: Parameters<typeof saveServiceUpdate>[1]) => saveServiceUpdate(row().container, set);
 const auto = (enabled: boolean) => db.update(servers).set({ autoUpdate: enabled }).run();
 const sent = () => db.select().from(commands).where(eq(commands.type, "update-container")).all();
 const eventsOf = (type: string) =>
@@ -103,7 +106,7 @@ describe("container updates", () => {
 
   test("never changes the tag, but installs its new build next to a newer version", () => {
     auto(true);
-    offer({ digest: OLD, newestTag: "1.30", newestSince: new Date(0) });
+    offer({ digest: OLD, newer: newer("1.30") });
     runAutoUpdates();
     expect(sent()).toHaveLength(0);
     expect(startUpdate(row())).toContain("no newer build");
@@ -112,19 +115,17 @@ describe("container updates", () => {
     expect(sent()[0]!.payload).toMatchObject({ image: "nginx:1.29", digest: NEW });
   });
 
-  test("installs a newer version by hand and keeps the settings of the image", () => {
+  test("installs a newer version by hand", () => {
     const version = { tag: "2.0", digest: NEWER };
-    offer({ digest: OLD, newestTag: "1.30", newestMajor: "2.0", minAgeMinutes: 10_080 });
+    offer({ digest: OLD, newer: newer("1.30", "2.0") });
     expect(listImages(serverId)[0]!.versions).toEqual(["1.30", "2.0"]);
     expect(startUpdate(row(), { ...version, tag: "3.0" })).toContain("not offered");
     expect(startUpdate(row(), version)).toBeNull();
     const command = agent.receive();
     expect(command.payload).toMatchObject({ image: "nginx:1.29", digest: NEWER, tag: "2.0" });
-    const copied = db.select().from(images).where(eq(images.key, "docker.io/library/nginx:2.0")).get();
-    expect(copied).toMatchObject({ minAgeMinutes: 10_080, tag: "2.0" });
     agent.send({ type: "ack", id: command.id, ok: false, error: "it stopped", result: { rolledBack: true } });
     expect(listImages(serverId)[0]).toMatchObject({ updateError: "it stopped", updating: false });
-    offer({ digest: NEW, minAgeMinutes: null });
+    offer({ digest: NEW });
     auto(true);
     runAutoUpdates();
     expect(sent()[1]!.payload).toEqual({ project: "web", service: "nginx", image: "nginx:1.29", digest: NEW });
@@ -134,7 +135,8 @@ describe("container updates", () => {
     report(item(), item({ service: "other" }));
     saveServiceUpdate(row().container, { autoUpdate: false, backupMode: "stop", notified: [NEW] });
     saveServiceUpdate({ serverId, project: "web", service: "other" }, { autoUpdate: false });
-    offer({ digest: NEW, skipped: [NEW], minAgeMinutes: 30, prereleases: true, policy: "patch", ignored: true });
+    own({ skipped: [NEW], minAgeMinutes: 30, prereleases: true, policy: "patch", ignored: true });
+    offer({ digest: NEW });
     const nginx = listImages(serverId).find((image) => image.service === "nginx")!;
     expect((await imageRoutes.request(`/${nginx.id}/reset`, { method: "POST" })).status).toBe(200);
     const [first, other] = listImages(serverId);
@@ -149,16 +151,16 @@ describe("container updates", () => {
     agent.end();
     connect(true, false);
     report(item());
-    offer({ digest: OLD, newestTag: "1.30" });
+    offer({ digest: OLD, newer: newer("1.30") });
     expect(listImages(serverId)[0]!.versions).toEqual([]);
     expect(startUpdate(row(), { tag: "1.30", digest: NEW })).toBe("this needs a newer agent");
   });
 
   test("leaves ignored, stopped and digest pinned services alone", () => {
     auto(true);
-    offer({ digest: NEW, ignored: true });
+    own({ ignored: true });
     runAutoUpdates();
-    offer({ digest: NEW, ignored: false });
+    own({ ignored: false });
     for (const other of [{ state: "exited" }, { image: `nginx:1.29@${OLD}` }]) {
       report(item(other));
       runAutoUpdates();

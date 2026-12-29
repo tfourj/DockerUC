@@ -92,6 +92,20 @@
       "when": 1798502608971,
       "tag": "0012_age_in_minutes",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1798504964619,
+      "tag": "0013_settings_per_service",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1798504964881,
+      "tag": "0014_drop_image_settings",
+      "breakpoints": true
     }
   ]
 }

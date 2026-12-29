@@ -5,6 +5,7 @@ import { containers, events, images, servers, serviceUpdates } from "../src/serv
 import { dueImages, dueRetries, lookUp, nextCheck, notifyFailed } from "../src/server/images/checker";
 import { flushGroups } from "../src/server/event-groups";
 import { saveInventory } from "../src/server/images/inventory";
+import type { Need } from "../src/server/images/service-settings";
 import { notifyDueUpdates, notifyUpdates, UPDATES_MAX_MS, UPDATES_QUIET_MS } from "../src/server/images/notify";
 import { saveServiceUpdate } from "../src/server/images/updates";
 import { imageRows, listImages } from "../src/server/images/view";
@@ -13,6 +14,8 @@ import type { RegistryClient } from "../src/server/registry/client";
 import { updateSettings } from "../src/server/settings";
 import type { InventoryItem } from "../src/shared/images";
 
+const need = (policy: Need["policy"]): Need[] => [{ policy, prereleases: false }];
+const newer = (...tags: string[]) => tags.map((tag) => ({ tag, since: null }));
 const OLD = `sha256:${"a".repeat(64)}`;
 const NEW = `sha256:${"b".repeat(64)}`;
 const KEY = "docker.io/library/nginx:latest";
@@ -126,14 +129,14 @@ describe("Coolify", () => {
   test("an app keeps its settings and sent updates when a deployment renames it", () => {
     report([app("100000")]);
     checked({ digest: NEW, version: "1.29.0" });
-    saveServiceUpdate({ serverId, project: ID, service: app("100000").service }, { autoUpdate: false });
+    saveServiceUpdate({ serverId, project: ID, service: app("100000").service }, { autoUpdate: false, minAgeMinutes: 0 });
     notifyUpdates();
     report([app("100000"), app("110000")]);
     report([app("110000")]);
     report([app("120000")]);
     notifyUpdates();
     expect(eventsOf("update_available")).toHaveLength(1);
-    expect(listImages(serverId)).toMatchObject([{ service: app("120000").service, autoUpdate: false }]);
+    expect(listImages(serverId)).toMatchObject([{ service: app("120000").service, autoUpdate: false, minAgeMinutes: 0 }]);
     expect(db.select().from(serviceUpdates).where(eq(serviceUpdates.serverId, serverId)).all()).toHaveLength(1);
   });
 });
@@ -215,9 +218,11 @@ describe("update notifications", () => {
 
   test("skipped and ignored updates are not sent", () => {
     report([item()]);
-    checked({ digest: NEW, skipped: [NEW] });
+    const own = { serverId, project: "web", service: "nginx" };
+    checked({ digest: NEW });
+    saveServiceUpdate(own, { skipped: [NEW] });
     notifyUpdates();
-    checked({ skipped: [], ignored: true });
+    saveServiceUpdate(own, { skipped: [], ignored: true });
     notifyUpdates();
     expect(eventsOf("update_available")).toEqual([]);
   });
@@ -241,26 +246,28 @@ describe("image checks", () => {
     report([item()]);
     const [row] = imageRows([KEY]);
     const calls: string[] = [];
-    expect(await lookUp(row!, "minor", registry(OLD, calls))).toMatchObject({ version: "1.27.3", newestTag: null });
+    expect(await lookUp(row!, need("minor"), registry(OLD, calls))).toMatchObject({ version: "1.27.3", newer: [] });
     expect(calls).toEqual([]);
-    expect(await lookUp(row!, "minor", registry(NEW, calls))).toMatchObject({ digest: NEW, version: "1.29.0" });
+    expect(await lookUp(row!, need("minor"), registry(NEW, calls))).toMatchObject({ digest: NEW, version: "1.29.0" });
     expect(calls).toEqual(["meta"]);
   });
 
   test("lists tags only for version tags", async () => {
     report([item({ image: "nginx:1.27.3" })]);
     const [row] = imageRows(["docker.io/library/nginx:1.27.3"]);
-    expect((await lookUp(row!, "minor", registry(OLD))).newestTag).toBe("1.28.0");
-    expect((await lookUp(row!, "digest", registry(OLD))).newestTag).toBeNull();
+    expect((await lookUp(row!, need("minor"), registry(OLD))).newer).toMatchObject([{ tag: "1.28.0" }]);
+    expect((await lookUp(row!, need("digest"), registry(OLD))).newer).toEqual([]);
   });
 
   test("looks for a new major version on its own", async () => {
     report([item({ image: "nginx:1.27.3" })]);
     const [row] = imageRows(["docker.io/library/nginx:1.27.3"]);
     const fake = { ...registry(OLD), tags: async () => ["1.27.3", "1.28.0", "2.1.0"] } as unknown as RegistryClient;
-    expect(await lookUp(row!, "major", fake)).toMatchObject({ newestTag: "1.28.0", newestMajor: "2.1.0" });
-    expect(await lookUp(row!, "minor", fake)).toMatchObject({ newestTag: "1.28.0", newestMajor: null });
-    expect(await lookUp(row!, "patch", fake)).toMatchObject({ newestTag: null, newestMajor: null });
+    const found = async (...needs: Need[]) => (await lookUp(row!, needs, fake)).newer.map(({ tag }) => tag);
+    expect(await found(...need("major"))).toEqual(["1.28.0", "2.1.0"]);
+    expect(await found(...need("minor"))).toEqual(["1.28.0"]);
+    expect(await found(...need("patch"))).toEqual([]);
+    expect(await found(...need("patch"), ...need("major"), ...need("minor"))).toEqual(["1.28.0", "2.1.0"]);
   });
 
   test("each kind of update is sent once, whichever comes first", () => {
@@ -268,7 +275,7 @@ describe("image checks", () => {
     const key = "docker.io/library/nginx:1";
     const set = (values: Partial<typeof images.$inferInsert>) =>
       db.update(images).set({ checkedAt: new Date(), ...values }).where(eq(images.key, key)).run();
-    set({ digest: OLD, newestMajor: "2" });
+    set({ digest: OLD, newer: newer("2") });
     notifyUpdates();
     set({ digest: NEW, version: "1.29.0" });
     notifyUpdates();
@@ -290,9 +297,9 @@ describe("image checks", () => {
       updateSettings({ groupUpdates });
       db.delete(events).run();
       db.delete(serviceUpdates).run();
-      report([item({ image: "nginx:1" })]);
-      const set = { checkedAt: new Date(), digest: NEW, version: "1.29.0", newestTag: "1.30", newestMajor: "2" };
-      db.update(images).set(set).where(eq(images.key, "docker.io/library/nginx:1")).run();
+      report([item({ image: "nginx:1.27" })]);
+      const set = { checkedAt: new Date(), digest: NEW, version: "1.27.4", newer: newer("1.30", "2.0") };
+      db.update(images).set(set).where(eq(images.key, "docker.io/library/nginx:1.27")).run();
       notifyUpdates();
       notifyUpdates();
       expect(eventsOf("update_available")).toHaveLength(1);
@@ -312,11 +319,11 @@ describe("image checks", () => {
       }) as unknown as RegistryClient;
     const start = Date.now();
     // The build date counts at the first check, there is nothing to compare with.
-    const first = await lookUp(imageRows([KEY])[0]!, "major", fake(NEW));
+    const first = await lookUp(imageRows([KEY])[0]!, need("major"), fake(NEW));
     expect(first.digestSince).toEqual(built);
     checked(first);
-    expect((await lookUp(imageRows([KEY])[0]!, "major", fake(NEW))).digestSince).toEqual(built);
-    const moved = await lookUp(imageRows([KEY])[0]!, "major", fake(`sha256:${"c".repeat(64)}`));
+    expect((await lookUp(imageRows([KEY])[0]!, need("major"), fake(NEW))).digestSince).toEqual(built);
+    const moved = await lookUp(imageRows([KEY])[0]!, need("major"), fake(`sha256:${"c".repeat(64)}`));
     expect(moved.digestSince!.getTime()).toBeGreaterThanOrEqual(start);
   });
 
@@ -340,14 +347,14 @@ describe("image checks", () => {
       tags: async () => Object.keys(digests),
       meta: async () => ({ labels: {}, env: {}, createdAt: null }),
     } as unknown as RegistryClient;
-    expect(await lookUp(imageRows([KEY])[0]!, "major", fake)).toMatchObject({ version: "1.28.4" });
+    expect(await lookUp(imageRows([KEY])[0]!, need("major"), fake)).toMatchObject({ version: "1.28.4" });
   });
 
   test("a tag pinned to a digest still gets newer versions", async () => {
     report([item({ image: `nginx:1.27.3@${OLD}` })]);
     const pinned = "docker.io/library/nginx:1.27.3";
-    const remote = await lookUp(imageRows([pinned])[0]!, "major", registry(OLD));
-    db.update(images).set({ ...remote, newestSince: null, checkedAt: new Date() }).where(eq(images.key, pinned)).run();
+    const remote = await lookUp(imageRows([pinned])[0]!, need("major"), registry(OLD));
+    db.update(images).set({ ...remote, newer: newer("1.28.0"), checkedAt: new Date() }).where(eq(images.key, pinned)).run();
     expect(listImages(serverId)[0]).toMatchObject({ status: "suggestion", current: "1.27.3", latest: "1.28.0" });
   });
 

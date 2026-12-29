@@ -2,8 +2,7 @@ import { Hono } from "hono";
 import { checkForAgentUpdates, latestAgentRelease } from "../agents/releases";
 import { COMMIT, VERSION } from "../build-info";
 import { env } from "../env";
-import { checkImages } from "../images/checker";
-import { usedImageKeys } from "../images/view";
+import { changeSettings } from "../images/checker";
 import { appSettingsSchema, getSettings, updateSettings } from "../settings";
 import { parseBody, patchSchema } from "./util";
 
@@ -28,9 +27,7 @@ settingsRoutes.get("/", (c) => c.json({ settings: getSettings(), system: systemI
 settingsRoutes.patch("/", async (c) => {
   const body = await parseBody(c, patchSchema(appSettingsSchema));
   if (body instanceof Response) return body;
-  const { tagPolicy } = getSettings();
-  const settings = updateSettings(body);
-  if (settings.tagPolicy !== tagPolicy) void checkImages(usedImageKeys());
+  const settings = changeSettings(() => updateSettings(body));
   return c.json({ settings, system: systemInfo() });
 });
 

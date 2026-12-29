@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { db } from "../src/server/db/client";
 import { events, images, registries, servers } from "../src/server/db/schema";
 import { saveInventory } from "../src/server/images/inventory";
+import { listImages } from "../src/server/images/view";
 import { apiRoutes } from "../src/server/routes/api";
 import { eventRoutes } from "../src/server/routes/events";
 import { imageRoutes } from "../src/server/routes/images";
@@ -23,7 +24,7 @@ beforeEach(() => {
 
 describe("api", () => {
   test("every route needs a session", async () => {
-    const paths = ["/overview", "/servers", "/images", "/backups", "/registries", "/events", "/channels", "/settings"];
+    const paths = ["/overview", "/servers", "/images", "/backups", "/registries", "/groups", "/events", "/channels", "/settings"];
     for (const path of paths) {
       expect((await apiRoutes.request(path)).status).toBe(401);
     }
@@ -62,9 +63,9 @@ describe("api", () => {
     const image = { image: "registry.invalid/app:1.0", imageId: digest, digests: [digest], labels: {}, env: {} };
     saveInventory(id, { dockerVersion: "29", error: "", items: [{ ...service, ...image, createdAt: "" }] });
 
-    const key = "registry.invalid/app:1.0";
-    expect((await imageRoutes.request("/settings", json("PATCH", { key, ignored: true }))).status).toBe(200);
-    expect((await imageRoutes.request("/settings", json("PATCH", { key: "x", ignored: true }))).status).toBe(404);
+    const app = listImages(id)[0]!.id;
+    expect((await imageRoutes.request(`/${app}/settings`, json("PATCH", { ignored: true }))).status).toBe(200);
+    expect((await imageRoutes.request("/x/settings", json("PATCH", { ignored: true }))).status).toBe(404);
     const list = (await (await imageRoutes.request("/")).json()) as { images: { status: string }[] };
     expect(list.images).toMatchObject([{ status: "ignored", serverName: "nas" }]);
 

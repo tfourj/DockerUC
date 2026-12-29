@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type { BackupImage, BackupMode, BackupSource, BackupStatus, VerifyResult } from "../../shared/backups";
-import type { TagPolicy } from "../../shared/images";
+import type { NewerTag, TagPolicy } from "../../shared/images";
 
 const now = sql`(unixepoch() * 1000)`;
 const ts = () => integer({ mode: "timestamp_ms" });
@@ -227,7 +227,25 @@ export const containers = sqliteTable(
   ],
 );
 
-/** Automatic updates of a service and how its last one went. Kept when the service is gone for a while. */
+/** How a service is checked and updated. Null uses the setting of the server or of DockerUC. */
+const serviceSettings = () => ({
+  autoUpdate: bool(),
+  backupMode: text().$type<BackupMode>(),
+  policy: text().$type<TagPolicy>(),
+  minAgeMinutes: integer(),
+  prereleases: bool().notNull().default(false),
+  ignored: bool().notNull().default(false),
+});
+
+/** Services in a group use its settings instead of their own. */
+export const settingsGroups = sqliteTable("settings_groups", {
+  id: uuid(),
+  name: text().notNull().unique(),
+  ...serviceSettings(),
+  createdAt: ts().notNull().default(now),
+});
+
+/** Settings of a service and how its last update went. Kept when the service is gone for a while. */
 export const serviceUpdates = sqliteTable(
   "service_updates",
   {
@@ -236,10 +254,11 @@ export const serviceUpdates = sqliteTable(
       .references(() => servers.id, { onDelete: "cascade" }),
     project: text().notNull(),
     service: text().notNull(),
-    /** Null uses the server's setting. */
-    autoUpdate: bool(),
-    /** Null uses the server's setting. */
-    backupMode: text().$type<BackupMode>(),
+    ...serviceSettings(),
+    /** While it is in a group, its own settings above are not used. */
+    groupId: text().references(() => settingsGroups.id, { onDelete: "set null" }),
+    /** Targets of updates the user chose to skip. Never shared, as they belong to one image. */
+    skipped: text({ mode: "json" }).$type<string[]>().notNull().default([]),
     /** rolled_back: the new build did not work, so it is not tried again automatically. Null when all is well. */
     status: text().$type<"updating" | "failed" | "rolled_back">(),
     /** Digest of the build being installed or that failed. */
@@ -311,27 +330,13 @@ export const images = sqliteTable("images", {
   digest: text(),
   version: text(),
   createdAt: ts(),
-  /** Newest version tag of the same major version that the policy allows, null when the tag is the newest. */
-  newestTag: text(),
-  /** Newest version tag of a later major version, if the policy allows it. */
-  newestMajor: text(),
+  /** The newer version tags that the settings of its services allow, with their build date in milliseconds. */
+  newer: text({ mode: "json" }).$type<NewerTag[]>().notNull().default([]),
   /** When the tag was seen to move to `digest`, or its build date at the first check. */
   digestSince: ts(),
-  /** Build date of `newestTag`. */
-  newestSince: ts(),
-  /** Build date of `newestMajor`. */
-  majorSince: ts(),
   checkedAt: ts(),
   error: text(),
   failures: integer().notNull().default(0),
-  /** Null uses the default from the settings. */
-  policy: text().$type<TagPolicy>(),
-  ignored: bool().notNull().default(false),
-  /** Targets of updates the user chose to skip. */
-  skipped: text({ mode: "json" }).$type<string[]>().notNull().default([]),
-  prereleases: bool().notNull().default(false),
-  /** Null uses the default from the settings. */
-  minAgeMinutes: integer(),
 });
 
 /** Sign-in for private registries. */

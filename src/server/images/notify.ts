@@ -66,11 +66,11 @@ function emitUpdates(updates: Update[]) {
 
 function unsentUpdates(): Update[] {
   const updates = serviceRows().flatMap((row) => {
-    const { container, image, update } = row;
+    const { update } = row;
     // One that is being installed is reported when it is done or failed, like an automatic update.
     if (isUpdating(update)) return [];
     const { auto, build } = updatePlan(row);
-    return evaluateRow(container, image)
+    return evaluateRow(row)
       .offers.filter(({ status, target }) => status === "update" && !(auto && build?.digest === target))
       .filter(({ target }) => !update?.notified.includes(target))
       .map((offer) => ({ row, offer }));

@@ -3,20 +3,17 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { agentHub } from "../agents/hub";
 import { db } from "../db/client";
-import { images } from "../db/schema";
-import { checkImages, checkProgress, nextImageCheck, tagDigest } from "../images/checker";
+import { settingsGroups } from "../db/schema";
+import { changeSettings, checkImages, checkProgress, nextImageCheck, tagDigest } from "../images/checker";
+import { DEFAULT_SERVICE_SETTINGS, serviceSettingsSchema } from "../images/service-settings";
 import { saveServiceUpdate, startUpdate } from "../images/updates";
-import { imageRows, listImages, serviceRows, usedImageKeys } from "../images/view";
-import { BACKUP_MODES } from "../../shared/backups";
-import { MAX_AGE_MINUTES, TAG_POLICIES } from "../../shared/images";
+import { listImages, serviceRows, usedImageKeys } from "../images/view";
+import { findGroup } from "./groups";
 import { errorMessage, parseBody } from "./util";
 
 export const imageRoutes = new Hono();
 
 imageRoutes.get("/", (c) => c.json({ images: listImages(), check: checkProgress(), nextCheckAt: nextImageCheck() }));
-
-/** Skipped updates kept per image. Older ones are outdated. */
-const MAX_SKIPPED = 20;
 
 const checkSchema = z.object({ key: z.string().max(600).optional(), serverId: z.string().max(64).optional() });
 
@@ -29,32 +26,6 @@ imageRoutes.post("/check", async (c) => {
   if (!keys.length) return c.json({ error: "no images to check" }, 404);
   void checkImages(keys);
   return c.json({ check: checkProgress() });
-});
-
-const settingsSchema = z.object({
-  key: z.string().min(1).max(600),
-  policy: z.enum(TAG_POLICIES).nullable().optional(),
-  ignored: z.boolean().optional(),
-  skip: z.object({ target: z.string().min(1).max(200), skipped: z.boolean() }).optional(),
-  prereleases: z.boolean().optional(),
-  minAgeMinutes: z.number().int().min(0).max(MAX_AGE_MINUTES).nullable().optional(),
-});
-
-/** How one image is checked, on every server that uses it. */
-imageRoutes.patch("/settings", async (c) => {
-  const body = await parseBody(c, settingsSchema);
-  if (body instanceof Response) return body;
-  const { key, skip, ...rest } = body;
-  const [row] = imageRows([key]);
-  if (!row) return c.json({ error: "not found" }, 404);
-  const others = row.skipped.filter((target) => target !== skip?.target);
-  const skipped = skip?.skipped ? [...others, skip.target].slice(-MAX_SKIPPED) : others;
-  const set = { ...rest, ...(skip ? { skipped } : {}) };
-  if (Object.keys(set).length) db.update(images).set(set).where(eq(images.key, key)).run();
-  const policyChanged = body.policy !== undefined && body.policy !== row.policy;
-  const prereleasesChanged = body.prereleases !== undefined && body.prereleases !== row.prereleases;
-  if (policyChanged || prereleasesChanged || (row.ignored && body.ignored === false)) void checkImages([key]);
-  return c.json({ ok: true });
 });
 
 const findService = (id: string) => serviceRows().find((row) => row.container.id === id);
@@ -87,37 +58,43 @@ imageRoutes.post("/:id/version", async (c) => {
   return error ? c.json({ error }, 409) : c.json({ ok: true });
 });
 
-/** Goes back to the settings of DockerUC and the server. Those of the image apply on every server that uses it. */
+/** Skipped updates kept per service. Older ones are outdated. */
+const MAX_SKIPPED = 20;
+
+const settingsSchema = serviceSettingsSchema.partial().extend({
+  skip: z.object({ target: z.string().min(1).max(200), skipped: z.boolean() }).optional(),
+  /** Null takes it out of its group. */
+  groupId: z.string().max(64).nullable().optional(),
+});
+
+/** Changes how a service is checked and updated. In a group, that changes the group. Skipping is never shared. */
+imageRoutes.patch("/:id/settings", async (c) => {
+  const body = await parseBody(c, settingsSchema);
+  if (body instanceof Response) return body;
+  const row = findService(c.req.param("id"));
+  if (!row) return c.json({ error: "not found" }, 404);
+  const { skip, groupId, ...settings } = body;
+  if (groupId && !findGroup(groupId)) return c.json({ error: "this group does not exist any more" }, 404);
+  const { container, group } = row;
+  changeSettings(() => {
+    if (skip) {
+      const others = (row.update?.skipped ?? []).filter((target) => target !== skip.target);
+      saveServiceUpdate(container, { skipped: skip.skipped ? [...others, skip.target].slice(-MAX_SKIPPED) : others });
+    }
+    if (groupId !== undefined) saveServiceUpdate(container, { groupId });
+    if (!Object.keys(settings).length) return;
+    if (group) db.update(settingsGroups).set(settings).where(eq(settingsGroups.id, group.id)).run();
+    else saveServiceUpdate(container, settings);
+  });
+  return c.json({ ok: true });
+});
+
+/** Goes back to the settings of DockerUC and the server. */
 imageRoutes.post("/:id/reset", (c) => {
   const row = findService(c.req.param("id"));
   if (!row) return c.json({ error: "not found" }, 404);
-  const { container, image, update } = row;
-  if (update) saveServiceUpdate(container, { autoUpdate: null, backupMode: null });
-  if (image) {
-    const set = { policy: null, ignored: false, prereleases: false, minAgeMinutes: null, skipped: [] };
-    db.update(images).set(set).where(eq(images.key, image.key)).run();
-    if (image.policy || image.prereleases || image.ignored) void checkImages([image.key]);
-  }
-  return c.json({ ok: true });
-});
-
-/** Turns automatic updates of a service on or off. Null uses the server's setting. */
-imageRoutes.patch("/:id/auto-update", async (c) => {
-  const row = findService(c.req.param("id"));
-  if (!row) return c.json({ error: "not found" }, 404);
-  const body = await parseBody(c, z.object({ enabled: z.boolean().nullable() }));
-  if (body instanceof Response) return body;
-  saveServiceUpdate(row.container, { autoUpdate: body.enabled });
-  return c.json({ ok: true });
-});
-
-/** Whether the project is backed up before this service is updated. Null uses the server's setting. */
-imageRoutes.patch("/:id/backup-mode", async (c) => {
-  const row = findService(c.req.param("id"));
-  if (!row) return c.json({ error: "not found" }, 404);
-  const body = await parseBody(c, z.object({ mode: z.enum(BACKUP_MODES).nullable() }));
-  if (body instanceof Response) return body;
-  saveServiceUpdate(row.container, { backupMode: body.mode });
+  if (row.group) return c.json({ error: "it uses the settings of a group" }, 409);
+  changeSettings(() => saveServiceUpdate(row.container, { ...DEFAULT_SERVICE_SETTINGS, skipped: [] }));
   return c.json({ ok: true });
 });
 

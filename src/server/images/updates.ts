@@ -43,25 +43,12 @@ function sendUpdate(agentId: string, id: ServiceId, { image, digest, tag }: Inst
   agentHub.send(agentId, "update-container", { ttlMs: UPDATE_TTL_MS, payload });
 }
 
-/** Settings of an image also apply to its newer version. */
-function copySettings(row: ServiceRow, tag: string) {
-  const ref = parseImageRef(row.container.image);
-  if (!ref || !row.image) return;
-  const { registry, repository, policy, prereleases, minAgeMinutes } = row.image;
-  if (!policy && !prereleases && minAgeMinutes === null) return;
-  const key = imageKey({ ...ref, tag })!;
-  db.insert(images)
-    .values({ key, registry, repository, tag, policy, prereleases, minAgeMinutes })
-    .onConflictDoNothing()
-    .run();
-}
-
 /**
  * Has the agent install the newer build, or another version when one is given, after a backup where that is turned on.
  * Returns why that is not possible, or null once it was asked.
  */
 export function startUpdate(row: ServiceRow, version?: { tag: string; digest: string }): string | null {
-  const { container, agent, update, server } = row;
+  const { container, agent, update, settings, server } = row;
   const { build: newer, versions } = updatePlan(row);
   const build = version ?? newer;
   if (!agent?.canUpdate) return "container updates are not allowed on this server";
@@ -72,9 +59,8 @@ export function startUpdate(row: ServiceRow, version?: { tag: string; digest: st
   if (version && !versions.includes(version.tag)) return "this version is not offered any more";
   if (activeBackup(server.id)) return "a backup or restore is running on this server";
   const { service, image } = container;
-  const mode = update?.backupMode ?? server.backupMode;
+  const mode = settings.backupMode ?? server.backupMode;
   const install: Install = { image, digest: build.digest, ...(version ? { tag: version.tag } : {}) };
-  if (version) copySettings(row, version.tag);
   if (mode === "off") {
     sendUpdate(agent.id, container, install);
     return null;

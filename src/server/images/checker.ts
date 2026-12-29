@@ -6,8 +6,9 @@ import { createLogger } from "../logger";
 import { registryAuth } from "../registry/auth";
 import { RegistryClient } from "../registry/client";
 import { getSettings } from "../settings";
-import { imageVersion, newestTag, parseTag, versionTagsFor, type TagPolicy } from "../../shared/images";
+import { imageVersion, newerTags, parseTag, versionTagsFor, type NewerTag } from "../../shared/images";
 import { notifyDueUpdates } from "./notify";
+import { imageNeeds, type Need } from "./service-settings";
 import { runAutoUpdates } from "./updates";
 import { imageRows, usedImageKeys, type ImageRow } from "./view";
 
@@ -28,10 +29,7 @@ export const tagDigest = (row: ImageRow, tag: string) => client.digest(row, tag)
 /** Version tags compared with "latest" when the image does not state its version. */
 const VERSION_TAG_LOOKUPS = 5;
 
-type Remote = Pick<
-  ImageRow,
-  "digest" | "version" | "createdAt" | "digestSince" | "newestTag" | "newestSince" | "newestMajor" | "majorSince"
->;
+type Remote = Pick<ImageRow, "digest" | "version" | "createdAt" | "digestSince" | "newer">;
 
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const past = (date: Date | null) => (date && date.getTime() < Date.now() ? date : new Date());
@@ -78,7 +76,8 @@ async function tagSince(row: ImageRow, tag: string, registry: RegistryClient) {
   }
 }
 
-export async function lookUp(row: ImageRow, policy: TagPolicy, registry: RegistryClient = client): Promise<Remote> {
+/** Reads what the registry has. `needs` tells which newer versions its services want to know. */
+export async function lookUp(row: ImageRow, needs: Need[], registry: RegistryClient = client): Promise<Remote> {
   const digest = await registry.digest(row, row.tag);
   const moved = digest !== row.digest;
   const { createdAt, ...described } = await describeDigest(row, digest, registry);
@@ -87,19 +86,18 @@ export async function lookUp(row: ImageRow, policy: TagPolicy, registry: Registr
   // A tag can move to an image built long ago, so what counts is when it was seen to move.
   const digestSince = moved ? past(row.digest ? null : createdAt) : row.digestSince;
 
-  const followsTags = policy !== "digest" && parseTag(row.tag) !== null;
+  const followsTags = parseTag(row.tag) !== null && needs.some(({ policy }) => policy !== "digest");
   const tags = followsTags ? await registry.tags(row) : [];
-  // A newer major version is looked for on its own, so it does not hide updates of the one in use.
-  const newest = newestTag(row.tag, tags, policy === "major" ? "minor" : policy, row.prereleases);
-  const highest = policy === "major" ? newestTag(row.tag, tags, policy, row.prereleases) : null;
-  const newestMajor = highest === newest ? null : highest;
-  const since = async (tag: string | null, known: string | null, knownSince: Date | null) => {
-    if (!tag) return null;
-    return (tag === known && knownSince) || (await tagSince(row, tag, registry));
-  };
-  const newestSince = await since(newest, row.newestTag, row.newestSince);
-  const majorSince = await since(newestMajor, row.newestMajor, row.majorSince);
-  return { digest, version, createdAt, digestSince, newestTag: newest, newestSince, newestMajor, majorSince };
+  const wanted = needs.flatMap(({ policy, prereleases }) => {
+    return Object.values(newerTags(row.tag, tags, policy, prereleases));
+  });
+  const newer: NewerTag[] = [];
+  for (const tag of new Set(wanted)) {
+    if (!tag) continue;
+    const known = row.newer.find((entry) => entry.tag === tag)?.since;
+    newer.push({ tag, since: known ?? (await tagSince(row, tag, registry)).getTime() });
+  }
+  return { digest, version, createdAt, digestSince, newer };
 }
 
 /** Services whose image states no version show the one found for its digest. */
@@ -115,10 +113,9 @@ function nameInstalled(row: ImageRow, { digest, version }: Remote) {
 type FailedCheck = { key: string; error: string };
 
 /** Returns the failure if it is the one that makes the image count as failing. */
-async function checkImage(row: ImageRow): Promise<FailedCheck | null> {
-  const policy = row.policy ?? getSettings().tagPolicy;
+async function checkImage(row: ImageRow, needs: Need[]): Promise<FailedCheck | null> {
   try {
-    const remote = await lookUp(row, policy);
+    const remote = await lookUp(row, needs);
     db.update(images)
       .set({ ...remote, checkedAt: new Date(), error: null, failures: 0 })
       .where(eq(images.key, row.key))
@@ -178,8 +175,9 @@ export function checkImages(keys: string[], opts: { onlyNew?: boolean } = {}): P
         for (let key = pending.pop(); key !== undefined; key = pending.pop()) {
           // Read now: the settings may have changed while earlier images were looked up.
           const [row] = imageRows([key]);
-          const wanted = row && !row.ignored && !(opts.onlyNew && row.checkedAt);
-          const failure = wanted ? await checkImage(row) : null;
+          const needs = imageNeeds(key).get(key);
+          const wanted = row && needs && !(opts.onlyNew && row.checkedAt);
+          const failure = wanted ? await checkImage(row, needs) : null;
           if (failure) failed.push(failure);
           progress.done++;
         }
@@ -194,6 +192,17 @@ export function checkImages(keys: string[], opts: { onlyNew?: boolean } = {}): P
       if (progress.done >= progress.total) progress.total = progress.done = 0;
     });
   return queue;
+}
+
+/** Changes settings, and looks up the images that now need something they were not looked up for. */
+export function changeSettings<T>(change: () => T): T {
+  const before = imageNeeds();
+  const result = change();
+  const isNew = (key: string) => (need: Need) =>
+    !before.get(key)?.some(({ policy, prereleases }) => policy === need.policy && prereleases === need.prereleases);
+  const keys = [...imageNeeds()].filter(([key, needs]) => needs.some(isNew(key))).map(([key]) => key);
+  if (keys.length) void checkImages(keys);
+  return result;
 }
 
 const queued = new Set<string>();
@@ -243,7 +252,7 @@ export function dueRetries(
     .map((row) => row.key);
 }
 
-const checkedImages = () => imageRows(usedImageKeys()).filter((row) => !row.ignored);
+const checkedImages = () => imageRows([...imageNeeds().keys()]);
 
 function tick() {
   runAutoUpdates();
@@ -264,15 +273,14 @@ export function startImageChecks() {
   if (!timer) timer = setInterval(tick, TICK_MS);
 }
 
-/** Drops images no server uses any more, unless the user changed how they are checked. */
+/** Drops images no server uses any more. */
 export function pruneImages() {
   const used = new Set(usedImageKeys());
   const unused = db
     .select()
     .from(images)
     .all()
-    .filter((row) => !used.has(row.key) && !row.ignored && !row.policy && !row.skipped.length)
-    .filter((row) => !row.prereleases && row.minAgeMinutes === null)
+    .filter((row) => !used.has(row.key))
     .map((row) => row.key);
   if (unused.length) db.delete(images).where(inArray(images.key, unused)).run();
 }

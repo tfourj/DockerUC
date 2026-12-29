@@ -108,8 +108,8 @@ function takeOver(tx: Tx, { serverId, project, service }: Row, reported: Set<str
   const earlier = rows.filter((row) => withoutDeployment(row.service) === name);
   const last = earlier.sort((a, b) => compareNames(a.service, b.service)).at(-1);
   if (!last) return;
-  const { autoUpdate, backupMode, notified } = last;
-  tx.insert(serviceUpdates).values({ serverId, project, service, autoUpdate, backupMode, notified }).run();
+  const lastRun = { status: null, target: null, error: null, notifiedTarget: null, changedAt: null };
+  tx.insert(serviceUpdates).values({ ...last, ...lastRun, service }).run();
   // During a deployment the old one still runs next to the new one.
   const gone = earlier.map((row) => row.service).filter((old) => !reported.has(`${project}\n${old}`));
   if (gone.length) tx.delete(serviceUpdates).where(and(ofProject, inArray(serviceUpdates.service, gone))).run();

@@ -150,6 +150,9 @@ export function compareTags(a: TagVersion, b: TagVersion): number {
 export const TAG_POLICIES = ["major", "minor", "patch", "digest"] as const;
 export type TagPolicy = (typeof TAG_POLICIES)[number];
 
+/** A newer version tag, and when it was built if that is known. */
+export type NewerTag = { tag: string; since: number | null };
+
 /** Which newer version tags are suggested. New builds of the tag in use always count. */
 export const TAG_POLICY_LABELS: Record<TagPolicy, string> = {
   major: "Any newer version",
@@ -186,6 +189,13 @@ export function newestTag(current: string, tags: string[], policy: TagPolicy, pr
     }
   }
   return bestTag;
+}
+
+/** The newest tag of the same major version, and the newest of a later one, which must not hide the first. */
+export function newerTags(current: string, tags: string[], policy: TagPolicy, prereleases = false) {
+  const newest = newestTag(current, tags, policy === "major" ? "minor" : policy, prereleases);
+  const highest = policy === "major" ? newestTag(current, tags, policy, prereleases) : null;
+  return { newest, major: highest === newest ? null : highest };
 }
 
 const CHANNEL = /(?<![a-z0-9])(latest|stable)(?![a-z0-9])/i;

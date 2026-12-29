@@ -47,20 +47,29 @@ arch, hostname, update state, `auto_update`, and what was allowed on the machine
 | `image_key`                 | Row in `images`, null when there is no tag to follow        |
 | `image_id`, `digests`, `version`, `source_url` | What is installed                        |
 
-**`service_updates`** one row per server, project and service: its own `auto_update` and `backup_mode` choice and
-the `status`, `target` (a digest, or `tag:` and a version) and error of its last container update. `notified` lists the
-updates already notified. Kept when the service is gone for a while, so each update is sent once.
+**`service_updates`** one row per server, project and service. Kept when the service is gone for a while, so each update
+is sent once.
+
+| Column                            | Notes                                                 |
+| --------------------------------- | ----------------------------------------------------- |
+| `auto_update`, `backup_mode`      | Override the settings of the server                   |
+| `policy`, `min_age_minutes`       | Override the defaults from the settings               |
+| `ignored`, `prereleases`          |                                                       |
+| `group_id`                        | Group whose settings are used instead of the ones above |
+| `skipped`                         | Updates to leave out                                  |
+| `status`, `target`, `error`       | Last container update, `target` is a digest, or `tag:` and a version |
+| `notified`                        | Updates already notified                              |
+
+**`settings_groups`** groups of services with shared settings, in the same columns as above
 
 **`images`** what the registry offers for each `registry/repository:tag`, shared by all servers
 
 | Column                            | Notes                                                 |
 | --------------------------------- | ----------------------------------------------------- |
 | `digest`, `version`, `created_at` | What the tag points at now                            |
-| `newest_tag`, `newest_major`      | Newer version tags of the same and of a later major version |
-| `digest_since`, `newest_since`, `major_since` | When they came out, for the minimum age               |
+| `newer`                           | Newer version tags its services want to know, and when they came out |
+| `digest_since`                    | When the digest came out, for the minimum age         |
 | `checked_at`, `error`, `failures` | Last check                                            |
-| `policy`, `min_age_minutes`       | Override the defaults from the settings               |
-| `ignored`, `prereleases`, `skipped` | `skipped` lists the updates to leave out            |
 
 **`registries`** sign-ins for private registries, with *encrypted* `password_enc`.
 

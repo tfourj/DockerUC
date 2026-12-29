@@ -144,7 +144,7 @@ describe("backups", () => {
   });
 
   test("a newer version also waits for the backup", () => {
-    db.update(images).set({ newestMajor: "2" }).run();
+    db.update(images).set({ newer: [{ tag: "2", since: null }] }).run();
     mode("live");
     expect(startUpdate(row(), { tag: "2", digest: NEW })).toBeNull();
     finish();
