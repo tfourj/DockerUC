@@ -1,9 +1,10 @@
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
+import { AGENT_IMAGE } from "../agents/compatibility";
 import { createEnrollmentToken } from "../agents/enroll";
 import { agentHub } from "../agents/hub";
-import { AGENT_IMAGE, checkAgentUpdateNow } from "../agents/releases";
+import { checkAgentUpdateNow } from "../agents/releases";
 import { serializeAgent } from "../agents/serialize";
 import { db } from "../db/client";
 import { agents, servers } from "../db/schema";

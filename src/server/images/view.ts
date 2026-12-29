@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { isAgentImage, neededServerVersion } from "../agents/compatibility";
 import { db } from "../db/client";
 import { agents, backups, containers, images, servers, serviceUpdates, settingsGroups } from "../db/schema";
 import { getSettings } from "../settings";
@@ -84,7 +85,9 @@ export function updatePlan(row: ServiceRow) {
   const newer = installable && agent.canControl ? offers.filter(({ level }) => level !== "rebuild") : [];
   const versions = newer.filter(({ status }) => status === "update" || status === "waiting").map((o) => o.latest!);
   const auto = !!agent?.canUpdate && (settings.autoUpdate ?? server.autoUpdate);
-  return { build: builds[0] ?? null, builds, versions, auto };
+  /** DockerUC version that has to be installed before its agent is updated. */
+  const needsServer = builds.length + versions.length && isAgentImage(container.image) ? neededServerVersion() : null;
+  return { build: builds[0] ?? null, builds, versions, auto, needsServer };
 }
 
 /** Projects that are being backed up or restored, by server. */

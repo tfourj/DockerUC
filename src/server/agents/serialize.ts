@@ -1,5 +1,6 @@
 import { agents } from "../db/schema";
 import { isNewerVersion } from "../../shared/version";
+import { neededServerVersion } from "./compatibility";
 import { agentHub } from "./hub";
 import { latestAgentRelease } from "./releases";
 
@@ -16,5 +17,7 @@ export function serializeAgent(agent: AgentRow | null | undefined) {
     keyFingerprint: publicKey.slice(0, 12),
     latestVersion: latest ?? null,
     updateAvailable: isNewerVersion(latest, agent.version),
+    /** DockerUC version that has to be installed before this update. */
+    needsServer: isNewerVersion(latest, agent.version) ? neededServerVersion() : null,
   };
 }

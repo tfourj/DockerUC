@@ -32,7 +32,7 @@ DockerUC/
 │   │   ├── db/                      Drizzle schema and SQLite client
 │   │   ├── auth/                    Better Auth and two-factor setup, login events, sessions
 │   │   ├── crypto/                  AES-GCM secret box, Ed25519 signing, encrypted agent session
-│   │   ├── agents/                  Agent protocol, enrollment, WebSocket hub, release checks
+│   │   ├── agents/                  Agent protocol, enrollment, WebSocket hub, release checks, needed server version
 │   │   ├── registry/                Registry API client and sign-in
 │   │   ├── images/                  Reported images, scheduled checks, update alerts, container updates
 │   │   ├── backups/                 S3 storage, backup and restore jobs, daily schedules, retention, verification, file lists
@@ -43,7 +43,7 @@ DockerUC/
 │       ├── components/              Layout, shared components, shadcn/ui primitives
 │       ├── lib/                     API client, auth client, types, formatting, theme
 │       └── pages/                   Dashboard, Servers, Images, Checks, Backups, Scripts, Events, Channels, Logs, Settings, auth
-├── agent/                           Go agent with its image and its install and uninstall scripts
+├── agent/                           Go agent with its image, install scripts and the oldest server version it needs
 │   ├── internal/core/               Pairing, encrypted connection, commands, updates, service file
 │   ├── internal/docker/             Docker API client, image inventory, container updates, backups, files chosen by scripts, SQLite copies, file lists, restore
 │   ├── internal/backup/             Encrypted upload and download through signed links

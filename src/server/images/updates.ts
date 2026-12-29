@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import { awaitsRelease, updateServerFirst } from "../agents/compatibility";
 import { agentHub } from "../agents/hub";
 import { activeBackup, onBackup, onRestore, startBackup } from "../backups/jobs";
 import { db } from "../db/client";
@@ -63,7 +64,7 @@ function sendUpdate(agentId: string, id: ServiceId, { image, digest, tag }: Inst
  */
 export function startUpdate(row: ServiceRow, chosen?: { tag?: string; digest: string }): string | null {
   const { container, agent, update, settings, server } = row;
-  const { build: newer, builds, versions } = updatePlan(row);
+  const { build: newer, builds, versions, needsServer } = updatePlan(row);
   const build = chosen ?? newer;
   const tag = chosen?.tag;
   if (!agent?.canUpdate) return "container updates are not allowed on this server";
@@ -73,6 +74,7 @@ export function startUpdate(row: ServiceRow, chosen?: { tag?: string; digest: st
   if (tag && !agent.canControl) return "this needs a newer agent";
   const offered = tag ? versions.includes(tag) : builds.some(({ digest }) => digest === build.digest);
   if (!offered) return "this version is not offered any more";
+  if (needsServer) return updateServerFirst(needsServer);
   if (activeBackup(server.id)) return "a backup or restore is running on this server";
   if (activeRun(server.id)) return "a script is running on this server";
   const { service, image } = container;
@@ -118,8 +120,9 @@ export function runAutoUpdates(serverId?: string) {
     if (activeBackup(rows[0]!.server.id) || activeRun(rows[0]!.server.id)) continue;
     if (!rows[0]!.agent || !agentHub.isConnected(rows[0]!.agent.id)) continue;
     const next = rows.find((row) => {
-      const { build, auto } = updatePlan(row);
-      if (!auto || !build?.ready || isBeforeRollback(row, build.digest)) return false;
+      const { build, auto, needsServer } = updatePlan(row);
+      if (!auto || needsServer || !build?.ready || awaitsRelease(row.container.image, build.latest)) return false;
+      if (isBeforeRollback(row, build.digest)) return false;
       return mayAutoUpdate(row.update, build.digest);
     });
     if (!next) continue;

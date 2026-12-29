@@ -3,10 +3,11 @@ import { db } from "../db/client";
 import { agents, commands, servers } from "../db/schema";
 import { env } from "../env";
 import { checkImages } from "../images/checker";
-import { usedImageKeys } from "../images/view";
+import { imageRows, usedImageKeys } from "../images/view";
 import { createLogger } from "../logger";
 import { getSettings } from "../settings";
 import { isNewerVersion, parseVersion } from "../../shared/version";
+import { AGENT_IMAGE, neededServerVersion, rememberRelease, SERVER_IMAGE, updateServerFirst } from "./compatibility";
 import { agentHub } from "./hub";
 import { PROTOCOL_VERSION } from "./protocol";
 import { queueAgentEvent } from "./agent-events";
@@ -17,13 +18,17 @@ const UPDATE_TTL_MS = 10 * 60 * 1000;
 /** After a failed automatic update, wait this long before trying the same release again. */
 const FAILED_RETRY_MS = 6 * 60 * 60 * 1000;
 
-export type LatestRelease = { version: string; url: string; checkedAt: number } | null;
+export type LatestRelease = {
+  version: string;
+  /** Oldest DockerUC version it works with. The first releases do not say. */
+  minServerVersion: string | null;
+  url: string;
+  checkedAt: number;
+} | null;
 
 /** Release tag prefix and manifest of the agent. */
 export const AGENT_TAG_PREFIX = "agent-v";
 const MANIFEST = "agent-release.json";
-/** Without a tag. */
-export const AGENT_IMAGE = `ghcr.io/${env.agentRepo.split("/")[0]!.toLowerCase()}/dockeruc-agent`;
 
 let latest: LatestRelease = null;
 let lastError: string | null = null;
@@ -65,7 +70,7 @@ async function readManifest(latestVersion: string): Promise<NonNullable<LatestRe
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error(`could not read ${manifest} of ${tag} (GitHub returned ${res.status})`);
-  const body = (await res.json()) as { version?: string; protocol_version?: number };
+  const body = (await res.json()) as { version?: string; protocol_version?: number; min_server_version?: string };
   const version = body.version ?? "";
   if (!parseVersion(version) || version !== latestVersion) {
     throw new Error(`${tag} has ${manifest} version ${version || "(missing)"}`);
@@ -75,7 +80,9 @@ async function readManifest(latestVersion: string): Promise<NonNullable<LatestRe
       `release v${version} uses agent protocol ${body.protocol_version}, this server needs ${PROTOCOL_VERSION}`,
     );
   }
-  return { version, url: `https://github.com/${env.agentRepo}/releases/tag/${tag}`, checkedAt: Date.now() };
+  const minServerVersion = parseVersion(body.min_server_version) ? body.min_server_version! : null;
+  const url = `https://github.com/${env.agentRepo}/releases/tag/${tag}`;
+  return { version, minServerVersion, url, checkedAt: Date.now() };
 }
 
 /**
@@ -108,9 +115,11 @@ async function refreshReleases(): Promise<boolean> {
     lastError = result.error;
   } catch (error) {
     lastError = error instanceof Error ? error.message : String(error);
+    rememberRelease(latest, lastError);
     log.warn("agent release check failed", { error: lastError });
     return false;
   }
+  rememberRelease(latest, lastError);
   if (lastError) log.warn("agent release check failed", { error: lastError });
   return true;
 }
@@ -146,6 +155,7 @@ function autoUpdateBlocked(agent: AgentRow, now = Date.now()) {
 function handleAgentRelease(agent: AgentRow, release: NonNullable<LatestRelease>) {
   if (!isNewerVersion(release.version, agent.version)) return;
   const name = serverName(agent);
+  const needed = neededServerVersion();
   if (agent.latestVersion !== release.version) {
     db.update(agents)
       .set({ latestVersion: release.version, updateCheckedAt: new Date() })
@@ -156,11 +166,14 @@ function handleAgentRelease(agent: AgentRow, release: NonNullable<LatestRelease>
       serverId: agent.serverId,
       server: name,
       title: `Agent update available for ${name}`,
-      message: `Agent v${release.version} is available for ${name} (running v${agent.version})`,
+      message:
+        `Agent v${release.version} is available for ${name} (running v${agent.version})` +
+        (needed ? `, ${updateServerFirst(needed)}` : ""),
       version: release.version,
       data: { server: name, version: release.version, currentVersion: agent.version },
     });
   }
+  if (needed) return;
   if (agent.mode === "binary" && agent.autoUpdate && agentHub.isConnected(agent.id) && !autoUpdateBlocked(agent)) {
     log.info("starting automatic agent update", { agentId: agent.id, to: release.version });
     requestAgentUpdate(agent.id);
@@ -173,12 +186,22 @@ function checkAgentImage() {
   if (keys.length) void checkImages(keys, "release");
 }
 
+/** Looks for the DockerUC version that agents wait for, so that it is installed without waiting for the next check. */
+function checkServerImage() {
+  const needed = neededServerVersion();
+  if (!needed) return;
+  const keys = usedImageKeys().filter((key) => key.startsWith(`${SERVER_IMAGE}:`));
+  const behind = imageRows(keys).filter(({ version }) => isNewerVersion(needed, version));
+  if (behind.length) void checkImages(behind.map(({ key }) => key), "release");
+}
+
 /** The image is published before its release, so it is only looked up for a new one, or when asked to with `now`. */
 export async function checkForAgentUpdates({ now = false } = {}) {
   const known = latest?.version;
   const asked = await refreshReleases();
   if (now || latest?.version !== known) checkAgentImage();
   if (!asked) return;
+  checkServerImage();
   if (!latest) return;
   for (const agent of db.select().from(agents).all()) handleAgentRelease(agent, latest);
 }
@@ -216,6 +239,9 @@ export async function checkAgentUpdateNow(agentId: string): Promise<UpdateCheck>
       .run();
     return { ok: true, status: "current", version: agent.version, latestVersion: release.version };
   }
+
+  const needed = neededServerVersion();
+  if (needed) return { ok: false, error: updateServerFirst(needed) };
 
   // Join an update that is already running (automatic, or an earlier click) instead of starting another.
   const running = db
