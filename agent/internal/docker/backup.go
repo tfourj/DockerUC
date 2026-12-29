@@ -292,10 +292,14 @@ func (c *Client) Backup(ctx context.Context, opts BackupOptions, open openWriter
 		if len(files) == 0 {
 			return report, nil
 		}
-		err = c.writeBackup(ctx, "", &report, files, open)
+		err = c.writeBackup(ctx, "", nil, &report, files, open)
 		return report, err
 	}
-	helper, err := c.createHelper(ctx, inside[0].Image, report.Sources, "")
+	mode := HelperCopy
+	if opts.Stop {
+		mode = ""
+	}
+	helper, err := c.createHelper(ctx, inside[0].Image, report.Sources, mode)
 	if err != nil {
 		return report, err
 	}
@@ -312,16 +316,23 @@ func (c *Client) Backup(ctx context.Context, opts BackupOptions, open openWriter
 		if err != nil {
 			return report, err
 		}
-		err = c.writeBackup(ctx, helper, &report, files, open)
+		err = c.writeBackup(ctx, helper, nil, &report, files, open)
 		return report, errors.Join(err, start())
 	}
-	err = c.writeBackup(ctx, helper, &report, files, open)
+	copies, unsafe, err := c.prepareDatabases(ctx, helper, report.Sources)
+	if err != nil {
+		// The files are still worth saving as they are.
+		log.Printf("could not copy databases: %v", err)
+		unsafe = []string{"safe copies of databases (" + err.Error() + ")"}
+	}
+	report.Skipped = append(report.Skipped, unsafe...)
+	err = c.writeBackup(ctx, helper, copies, &report, files, open)
 	return report, err
 }
 
 // writeBackup writes the archive and adds the list of its files to the report.
-func (c *Client) writeBackup(ctx context.Context, helper string, report *BackupReport, files []File,
-	open openWriter) error {
+func (c *Client) writeBackup(ctx context.Context, helper string, copies databases, report *BackupReport,
+	files []File, open openWriter) error {
 	listed := newListing()
 	out, err := open()
 	if err != nil {
@@ -341,7 +352,7 @@ func (c *Client) writeBackup(ctx context.Context, helper string, report *BackupR
 		}
 	}
 	for i, source := range report.Sources {
-		if err := c.readSource(ctx, helper, i, source, w, listed); err != nil {
+		if err := c.readSource(ctx, helper, i, source, copies, w, listed); err != nil {
 			return err
 		}
 	}
@@ -373,8 +384,8 @@ func writeJSON(w *tar.Writer, name string, value any) error {
 }
 
 // readSource copies a volume from Docker's archive. Its files are named after the mount point, which is the index.
-func (c *Client) readSource(ctx context.Context, helper string, index int, source Source, w *tar.Writer,
-	listed *listing) error {
+func (c *Client) readSource(ctx context.Context, helper string, index int, source Source, copies databases,
+	w *tar.Writer, listed *listing) error {
 	// What is wrong with the storage comes from the writer and speaks for itself.
 	unreadable := func(err error) error {
 		return fmt.Errorf("could not read %s %s: %w", source.Kind, source.Name, err)
@@ -385,15 +396,24 @@ func (c *Client) readSource(ctx context.Context, helper string, index int, sourc
 		return unreadable(err)
 	}
 	defer resp.Body.Close()
+	var later []*tar.Header
 	for r := tar.NewReader(resp.Body); ; {
 		header, err := r.Next()
 		if errors.Is(err, io.EOF) {
-			return nil
+			resp.Body.Close()
+			return c.writeDatabases(ctx, helper, copies, later, w, listed)
 		}
 		if err != nil {
 			return unreadable(errChanged{err})
 		}
 		if _, rest, _ := strings.Cut(header.Name, "/"); within(rest, stagedDir) || within(rest, replacedDir) {
+			continue
+		}
+		if copies.partOf(header.Name) {
+			continue
+		}
+		if copies.holds(header) {
+			later = append(later, header)
 			continue
 		}
 		if err := w.WriteHeader(header); err != nil {

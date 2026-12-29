@@ -61,7 +61,7 @@ func component(client *docker.Client) core.Component {
 }
 
 func main() {
-	if len(os.Args) == 2 && (os.Args[1] == docker.HelperClean || os.Args[1] == docker.HelperSwap) {
+	if len(os.Args) == 2 && docker.IsHelperMode(os.Args[1]) {
 		if err := docker.RunHelper(os.Args[1]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)

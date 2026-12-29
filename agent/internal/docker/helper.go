@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"syscall"
 )
@@ -33,10 +34,22 @@ const helperEdit = "edit"
 const (
 	HelperClean = "helper-clean"
 	HelperSwap  = "helper-swap"
+	// HelperCopy copies databases and cannot write to the volumes.
+	HelperCopy = "helper-copy"
 )
 
 // RunHelper is the program of a helper container.
-func RunHelper(mode string) error { return runHelper(helperRoot, mode) }
+func RunHelper(mode string) error {
+	if mode == HelperCopy {
+		return copyDatabases(helperRoot, copiesRoot)
+	}
+	return runHelper(helperRoot, mode)
+}
+
+// IsHelperMode reports whether an argument asks for the program of a helper container.
+func IsHelperMode(mode string) bool {
+	return slices.Contains([]string{HelperClean, HelperSwap, HelperCopy}, mode)
+}
 
 func runHelper(root, mode string) error {
 	dirs, err := filepath.Glob(filepath.Join(root, "*"))
@@ -142,12 +155,13 @@ func moveBack(dir, staged, replaced string) error {
 // executable is the agent's own program, which is statically linked and so runs in any image.
 var executable = os.Executable
 
-// createHelper makes a helper container. With a mode it can write and is ready to be started.
+// createHelper makes a helper container. With a mode it is ready to be started, and can write unless it only copies.
 func (c *Client) createHelper(ctx context.Context, imageID string, sources []Source, mode string) (string, error) {
 	mounts := []object{}
+	readOnly := mode == "" || mode == HelperCopy
 	for i, source := range sources {
 		target := helperRoot + "/" + strconv.Itoa(i)
-		m := object{"Type": "bind", "Source": source.Name, "Target": target, "ReadOnly": mode == ""}
+		m := object{"Type": "bind", "Source": source.Name, "Target": target, "ReadOnly": readOnly}
 		if source.Kind == kindVolume {
 			m["Type"], m["VolumeOptions"] = "volume", object{"NoCopy": true}
 		}
@@ -174,7 +188,7 @@ func (c *Client) createHelper(ctx context.Context, imageID string, sources []Sou
 	}
 	if err := c.copyProgram(ctx, created.ID); err != nil {
 		c.removeHelper(ctx, created.ID)
-		return "", fmt.Errorf("could not prepare the restore: %w", err)
+		return "", fmt.Errorf("could not prepare the helper container: %w", err)
 	}
 	return created.ID, nil
 }
@@ -217,7 +231,7 @@ func (c *Client) finishHelper(ctx context.Context, id string) error {
 		return err
 	}
 	if result.StatusCode != 0 {
-		return fmt.Errorf("the volumes could not be replaced: %s", c.helperLog(ctx, id))
+		return fmt.Errorf("the helper container failed: %s", c.helperLog(ctx, id))
 	}
 	return nil
 }
