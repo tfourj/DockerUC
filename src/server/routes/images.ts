@@ -87,6 +87,20 @@ imageRoutes.post("/:id/version", async (c) => {
   return error ? c.json({ error }, 409) : c.json({ ok: true });
 });
 
+/** Goes back to the settings of DockerUC and the server. Those of the image apply on every server that uses it. */
+imageRoutes.post("/:id/reset", (c) => {
+  const row = findService(c.req.param("id"));
+  if (!row) return c.json({ error: "not found" }, 404);
+  const { container, image, update } = row;
+  if (update) saveServiceUpdate(container, { autoUpdate: null, backupMode: null });
+  if (image) {
+    const set = { policy: null, ignored: false, prereleases: false, minAgeMinutes: null, skipped: [] };
+    db.update(images).set(set).where(eq(images.key, image.key)).run();
+    if (image.policy || image.prereleases || image.ignored) void checkImages([image.key]);
+  }
+  return c.json({ ok: true });
+});
+
 /** Turns automatic updates of a service on or off. Null uses the server's setting. */
 imageRoutes.patch("/:id/auto-update", async (c) => {
   const row = findService(c.req.param("id"));

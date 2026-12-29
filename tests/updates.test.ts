@@ -8,6 +8,7 @@ import { saveInventory } from "../src/server/images/inventory";
 import { notifyUpdates } from "../src/server/images/notify";
 import { mayAutoUpdate, runAutoUpdates, saveServiceUpdate, startUpdate } from "../src/server/images/updates";
 import { listImages, serviceRows } from "../src/server/images/view";
+import { imageRoutes } from "../src/server/routes/images";
 import type { InventoryItem } from "../src/shared/images";
 import { FakeAgent, info } from "./fake-agent";
 
@@ -127,6 +128,21 @@ describe("container updates", () => {
     auto(true);
     runAutoUpdates();
     expect(sent()[1]!.payload).toEqual({ project: "web", service: "nginx", image: "nginx:1.29", digest: NEW });
+  });
+
+  test("resetting an image brings back all defaults and nothing else", async () => {
+    report(item(), item({ service: "other" }));
+    saveServiceUpdate(row().container, { autoUpdate: false, backupMode: "stop", notified: [NEW] });
+    saveServiceUpdate({ serverId, project: "web", service: "other" }, { autoUpdate: false });
+    offer({ digest: NEW, skipped: [NEW], minAgeMinutes: 30, prereleases: true, policy: "patch", ignored: true });
+    const nginx = listImages(serverId).find((image) => image.service === "nginx")!;
+    expect((await imageRoutes.request(`/${nginx.id}/reset`, { method: "POST" })).status).toBe(200);
+    const [first, other] = listImages(serverId);
+    const defaults = { minAgeMinutes: null, prereleases: false, policy: null, ignored: false, status: "update" };
+    expect(first).toMatchObject({ ...defaults, autoUpdate: null, backupMode: null });
+    expect(other).toMatchObject({ ...defaults, autoUpdate: false });
+    expect(serviceRows(serverId).find((r) => r.container.service === "nginx")!.update!.notified).toEqual([NEW]);
+    expect((await imageRoutes.request("/x/reset", { method: "POST" })).status).toBe(404);
   });
 
   test("changing the version needs an agent that can do it", () => {
