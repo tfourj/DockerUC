@@ -218,9 +218,12 @@ The dots in **Servers** show whether updates and backups are allowed on a machin
 
 If the backup before an update fails, nothing is updated. **Back up now** under **By hand** makes one at any time.
 
-By default containers keep running during a backup. Files are then copied while they change, and a database may not
-start from such a copy. Use **Stop containers during the backup** for databases; they start again as soon as the
-upload is done, before the update.
+By default containers keep running during a backup. SQLite databases are then copied with SQLite itself and checked, so
+they are safe to restore. This needs an agent newer than 0.3.2, and free space on the machine for the copies. A database
+that could not be copied this way is saved as it is and named under **Partly saved**.
+
+Other files are copied while they change, and a database like PostgreSQL may not start from such a copy. Use **Stop
+containers during the backup** for those; they start again as soon as the upload is done, before the update.
 
 A backup holds the Docker volumes of all containers in the project, and the versions they ran. Folders such as
 `./data` are only included with **Include mounted folders**. Read-only mounts, network volumes and system paths are

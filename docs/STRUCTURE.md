@@ -43,7 +43,7 @@ DockerUC/
 │       └── pages/                   Dashboard, Servers, Images, Checks, Backups, Events, Channels, Logs, Settings, auth
 ├── agent/                           Go agent with its image and its install and uninstall scripts
 │   ├── internal/core/               Pairing, encrypted connection, commands, updates, service file
-│   ├── internal/docker/             Docker API client, image inventory, container updates, backups, file lists, restore
+│   ├── internal/docker/             Docker API client, image inventory, container updates, backups, SQLite copies, file lists, restore
 │   ├── internal/backup/             Encrypted upload and download through signed links
 │   └── cmd/dockeruc-agent/          Agent command and its handlers
 ├── tests/                           bun test suites

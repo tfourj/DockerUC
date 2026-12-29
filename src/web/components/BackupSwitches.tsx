@@ -17,7 +17,7 @@ export function BackupSwitches({
     <>
       <SwitchRow
         label="Stop containers during the backup"
-        help="Off keeps them running, but a database copied while it writes may not start after a restore"
+        help="Off keeps them running. That is safe for SQLite, but other databases may not start after a restore"
       >
         <Switch checked={stop} onCheckedChange={onStop} />
       </SwitchRow>
