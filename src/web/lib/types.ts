@@ -62,7 +62,17 @@ export type Enrollment = InstallMethods & {
 
 export type ImageOffer = Omit<Offer, "readyAt"> & { readyAt: string | null };
 
-export type ImageItem = {
+/** How a service is checked and updated. Null uses the setting of the server or of DockerUC. */
+export type ServiceSettings = {
+  autoUpdate: boolean | null;
+  backupMode: BackupMode | null;
+  policy: TagPolicy | null;
+  minAgeMinutes: number | null;
+  prereleases: boolean;
+  ignored: boolean;
+};
+
+export type ImageItem = ServiceSettings & {
   id: string;
   serverId: string;
   serverName: string;
@@ -94,11 +104,8 @@ export type ImageItem = {
   latestCreatedAt: string | null;
   checkedAt: string | null;
   checkError: string | null;
-  policy: TagPolicy | null;
-  ignored: boolean;
-  prereleases: boolean;
-  /** Null uses the setting. */
-  minAgeMinutes: number | null;
+  /** The group whose settings it uses instead of its own. */
+  group: { id: string; name: string } | null;
   /** The agent may replace containers. */
   canUpdate: boolean;
   /** Newer build of the same tag that can be installed. Not ready means it is not old enough yet. */
@@ -107,18 +114,18 @@ export type ImageItem = {
   versions: string[];
   /** Whether newer builds are installed automatically. */
   auto: boolean;
-  /** Null uses the server's setting. */
-  autoUpdate: boolean | null;
   /** The agent may start and stop containers. */
   canControl: boolean;
   canBackup: boolean;
-  /** Null uses the server's setting. */
-  backupMode: BackupMode | null;
   /** Set while its project is backed up or restored. */
   busy: "running" | "restoring" | null;
   updating: boolean;
   updateError: string | null;
 };
+
+export type SettingsGroup = ServiceSettings & { id: string; name: string };
+
+export type GroupsResponse = { groups: SettingsGroup[] };
 
 export type CheckProgress = { running: boolean; total: number; done: number };
 

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
   BellOff,
@@ -8,6 +8,7 @@ import {
   Code,
   ExternalLink,
   EyeOff,
+  Group,
   MoreHorizontal,
   Play,
   RefreshCw,
@@ -18,6 +19,7 @@ import {
   Tag,
   Undo2,
 } from "lucide-react";
+import { Link } from "react-router";
 import { toast } from "sonner";
 import { BACKUP_MODE_LABELS, BACKUP_MODES, type BackupMode } from "@shared/backups";
 import { imagePattern } from "@shared/exclude";
@@ -30,6 +32,7 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
@@ -41,7 +44,7 @@ import {
 import { api } from "@/lib/api";
 import { changedSettings, latestLabel } from "@/lib/images";
 import { useAction } from "@/lib/mutations";
-import type { ImageItem, ImageOffer } from "@/lib/types";
+import type { GroupsResponse, ImageItem, ImageOffer, ServiceSettings } from "@/lib/types";
 
 /** Radio value for "use the setting". Radix does not allow an empty value. */
 const DEFAULT = "default";
@@ -58,23 +61,27 @@ function ageOptions(current: number | null): [string, string][] {
   return [...ages.map((age): [string, string] => [String(age), ageLabel(age)]), [CUSTOM, "Custom..."]];
 }
 
-type ImageSettings = Partial<Pick<ImageItem, "policy" | "ignored" | "prereleases" | "minAgeMinutes">> & {
+type SettingsChange = Partial<ServiceSettings> & {
   skip?: { target: string; skipped: boolean };
+  groupId?: string | null;
 };
 
-/** Submenu that picks one value for this image, or null for the one from the settings. */
+/** Submenu that picks one value, or null for the default. */
 function ChoiceMenu({
   icon: Icon,
   label,
   value,
   options,
   onChange,
+  none = "Default",
 }: {
   icon: typeof Tag;
   label: string;
   value: string | null;
   options: [value: string, label: string][];
   onChange: (value: string | null) => void;
+  /** Name of the choice that gives null. */
+  none?: string;
 }) {
   return (
     <DropdownMenuSub>
@@ -87,7 +94,7 @@ function ChoiceMenu({
           value={value ?? DEFAULT}
           onValueChange={(next) => onChange(next === DEFAULT ? null : next)}
         >
-          <DropdownMenuRadioItem value={DEFAULT}>Default</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value={DEFAULT}>{none}</DropdownMenuRadioItem>
           {options.map(([option, text]) => (
             <DropdownMenuRadioItem key={option} value={option}>
               {text}
@@ -198,7 +205,7 @@ function ResetItem({ image, onClosed }: { image: ImageItem; onClosed: () => void
     invalidate: [["images"], ["servers"], ["overview"]],
     success: `Settings of ${image.serviceName} reset`,
   });
-  if (!changes.length) return null;
+  if (!changes.length || image.group) return null;
   return (
     <ConfirmAction
       onClosed={onClosed}
@@ -209,9 +216,7 @@ function ResetItem({ image, onClosed }: { image: ImageItem; onClosed: () => void
         </DropdownMenuItem>
       }
       title={`Reset the settings of ${image.serviceName}?`}
-      description={
-        `The defaults apply again. Except for auto-update and backups, this is for ${image.image} on every server.`
-      }
+      description={`The defaults apply again on ${image.serverName}.`}
       confirmLabel="Reset"
       onConfirm={() => reset.mutateAsync(undefined).catch(() => {})}
     >
@@ -224,22 +229,42 @@ function ResetItem({ image, onClosed }: { image: ImageItem; onClosed: () => void
   );
 }
 
-/** Actions for an image. Except for those on its containers and excluding, they apply on every server that uses it. */
+/** Picks the group whose settings the service uses. */
+function GroupMenu({ image, onChange }: { image: ImageItem; onChange: (groupId: string | null) => void }) {
+  const { data } = useQuery({ queryKey: ["groups"], queryFn: () => api.get<GroupsResponse>("/groups") });
+  if (!data?.groups.length) {
+    return (
+      <DropdownMenuItem asChild>
+        <Link to="/settings?tab=groups">
+          <Group />
+          Add to a group
+        </Link>
+      </DropdownMenuItem>
+    );
+  }
+  return (
+    <ChoiceMenu
+      icon={Group}
+      label="Group"
+      value={image.group?.id ?? null}
+      options={data.groups.map(({ id, name }) => [id, name])}
+      onChange={onChange}
+      none="None"
+    />
+  );
+}
+
+/** Actions for a service. Its settings are its own, or those of its group. */
 export function ImageMenu({ image }: { image: ImageItem }) {
   const key = image.imageKey;
   const invalidate = [["images"], ["servers"], ["overview"]];
   const check = useAction(() => api.post("/images/check", { key }), { invalidate });
-  const change = useAction((set: ImageSettings) => api.patch("/images/settings", { key, ...set }), { invalidate });
+  const change = useAction((set: SettingsChange) => api.patch(`/images/${image.id}/settings`, set), {
+    invalidate: [...invalidate, ["groups"]],
+  });
   const update = useAction(() => api.post(`/images/${image.id}/update`), {
     invalidate,
     success: `Updating ${image.serviceName} on ${image.serverName}`,
-  });
-  const autoUpdate = useAction(
-    (enabled: boolean | null) => api.patch(`/images/${image.id}/auto-update`, { enabled }),
-    { invalidate },
-  );
-  const backupMode = useAction((mode: BackupMode | null) => api.patch(`/images/${image.id}/backup-mode`, { mode }), {
-    invalidate,
   });
   const [open, setOpen] = useState(false);
   const [customAge, setCustomAge] = useState(false);
@@ -271,27 +296,6 @@ export function ImageMenu({ image }: { image: ImageItem }) {
           {(image.build || image.versions.length > 0) && image.canControl && <DropdownMenuSeparator />}
           {image.canControl && <ControlItems image={image} />}
           {(image.build || image.canControl) && <DropdownMenuSeparator />}
-          {key && image.canUpdate && (
-            <>
-              <ChoiceMenu
-                icon={Repeat}
-                label={`Auto-update on ${image.serverName}`}
-                value={image.autoUpdate === null ? null : image.autoUpdate ? "on" : "off"}
-                options={[["on", "On"], ["off", "Off"]]}
-                onChange={(value) => autoUpdate.mutate(value === null ? null : value === "on")}
-              />
-              {(image.canBackup || image.backupMode) && (
-                <ChoiceMenu
-                  icon={Archive}
-                  label="Back up first"
-                  value={image.backupMode}
-                  options={BACKUP_MODES.map((mode) => [mode, BACKUP_MODE_LABELS[mode]])}
-                  onChange={(mode) => backupMode.mutate(mode as BackupMode | null)}
-                />
-              )}
-              <DropdownMenuSeparator />
-            </>
-          )}
           {key && (
             <>
               <DropdownMenuItem onClick={() => check.mutate(undefined)} disabled={image.ignored}>
@@ -305,11 +309,30 @@ export function ImageMenu({ image }: { image: ImageItem }) {
                   onSkip={(skipped) => change.mutate({ skip: { target: offer.target, skipped } })}
                 />
               ))}
-              <DropdownMenuItem onClick={() => change.mutate({ ignored: !image.ignored })}>
-                <BellOff />
-                {image.ignored ? "Stop ignoring" : "Ignore updates"}
-              </DropdownMenuItem>
               <DropdownMenuSeparator />
+              {image.group && (
+                <DropdownMenuLabel className="text-muted-foreground truncate text-xs font-normal">
+                  Settings shared in {image.group.name}
+                </DropdownMenuLabel>
+              )}
+              {image.canUpdate && (
+                <ChoiceMenu
+                  icon={Repeat}
+                  label="Auto-update"
+                  value={image.autoUpdate === null ? null : image.autoUpdate ? "on" : "off"}
+                  options={[["on", "On"], ["off", "Off"]]}
+                  onChange={(value) => change.mutate({ autoUpdate: value === null ? null : value === "on" })}
+                />
+              )}
+              {image.canUpdate && (image.canBackup || image.backupMode) && (
+                <ChoiceMenu
+                  icon={Archive}
+                  label="Back up first"
+                  value={image.backupMode}
+                  options={BACKUP_MODES.map((mode) => [mode, BACKUP_MODE_LABELS[mode]])}
+                  onChange={(mode) => change.mutate({ backupMode: mode as BackupMode | null })}
+                />
+              )}
               {image.tag && parseTag(image.tag) && (
                 <ChoiceMenu
                   icon={Tag}
@@ -326,16 +349,22 @@ export function ImageMenu({ image }: { image: ImageItem }) {
                 options={ageOptions(image.minAgeMinutes)}
                 onChange={(age) => {
                   // Later, or the key that picked it would also submit the dialog.
-                if (age === CUSTOM) setTimeout(() => setCustomAge(true));
+                  if (age === CUSTOM) setTimeout(() => setCustomAge(true));
                   else change.mutate({ minAgeMinutes: age === null ? null : Number(age) });
                 }}
               />
+              <DropdownMenuItem onClick={() => change.mutate({ ignored: !image.ignored })}>
+                <BellOff />
+                {image.ignored ? "Stop ignoring" : "Ignore updates"}
+              </DropdownMenuItem>
               <DropdownMenuCheckboxItem
                 checked={image.prereleases}
                 onCheckedChange={(checked) => change.mutate({ prereleases: checked === true })}
               >
                 Include pre-releases
               </DropdownMenuCheckboxItem>
+              <DropdownMenuSeparator />
+              <GroupMenu image={image} onChange={(groupId) => change.mutate({ groupId })} />
             </>
           )}
           <ResetItem image={image} onClosed={() => setOpen(false)} />
@@ -366,7 +395,7 @@ export function ImageMenu({ image }: { image: ImageItem }) {
       </DropdownMenu>
       {customAge && (
         <AgeDialog
-          name={image.image}
+          name={image.group?.name ?? image.serviceName}
           value={image.minAgeMinutes ?? 1440}
           onSave={(minAgeMinutes) => change.mutate({ minAgeMinutes })}
           onClose={() => setCustomAge(false)}

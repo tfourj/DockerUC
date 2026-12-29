@@ -32,6 +32,7 @@ import { formatDateTime } from "@/lib/format";
 import { useAction } from "@/lib/mutations";
 import type { AppSettings, SystemInfo } from "@/lib/types";
 import { BackupsTab } from "./BackupsTab";
+import { GroupsTab } from "./GroupsTab";
 import { RegistriesTab } from "./RegistriesTab";
 import { SecurityTab } from "./SecurityTab";
 
@@ -384,6 +385,7 @@ export function SettingsPage() {
     <Tabs defaultValue={params.get("tab") ?? "general"}>
       <TabsList className="mb-2">
         <TabsTrigger value="general">General</TabsTrigger>
+        <TabsTrigger value="groups">Groups</TabsTrigger>
         <TabsTrigger value="registries">Registries</TabsTrigger>
         <TabsTrigger value="backups">Backups</TabsTrigger>
         <TabsTrigger value="templates">Templates</TabsTrigger>
@@ -400,6 +402,9 @@ export function SettingsPage() {
           </TabsContent>
         </>
       )}
+      <TabsContent value="groups">
+        <GroupsTab />
+      </TabsContent>
       <TabsContent value="registries">
         <RegistriesTab />
       </TabsContent>

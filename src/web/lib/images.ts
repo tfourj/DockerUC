@@ -2,7 +2,7 @@ import { BACKUP_MODE_LABELS } from "@shared/backups";
 import type { ImageStatus, UpdateLevel } from "@shared/images";
 import { ageLabel, shortDigest, TAG_POLICY_LABELS } from "@shared/images";
 import type { Tone } from "@/components/common";
-import type { ImageItem } from "@/lib/types";
+import type { ImageItem, ServiceSettings } from "@/lib/types";
 
 export const STATUS_LABELS: Record<ImageStatus, string> = {
   update: "Update",
@@ -45,17 +45,26 @@ export function latestLabel(offer: Pick<ImageItem, "current" | "latest" | "level
   return offer.latest && offer.latest !== offer.current ? offer.latest : shortDigest(offer.target);
 }
 
-/** The settings of an image that differ from the defaults, as "Minimum age: 12 hours". */
-export function changedSettings(image: ImageItem): string[] {
-  const skipped = image.offers.filter((offer) => offer.status === "skipped");
+/** The settings that differ from the defaults, as "Minimum age: 12 hours". */
+export function describeSettings(settings: ServiceSettings): string[] {
+  const { ignored, policy, minAgeMinutes, prereleases, autoUpdate, backupMode } = settings;
   const changes = [
-    image.ignored && "Updates ignored",
-    skipped.length > 0 && `Skipped: ${skipped.map(latestLabel).join(", ")}`,
-    image.policy && `Update suggestions: ${TAG_POLICY_LABELS[image.policy]}`,
-    image.minAgeMinutes !== null && `Minimum age: ${ageLabel(image.minAgeMinutes)}`,
-    image.prereleases && "Pre-releases included",
-    image.autoUpdate !== null && `Auto-update: ${image.autoUpdate ? "On" : "Off"}`,
-    image.backupMode && `Back up first: ${BACKUP_MODE_LABELS[image.backupMode]}`,
+    ignored && "Updates ignored",
+    policy && `Update suggestions: ${TAG_POLICY_LABELS[policy]}`,
+    minAgeMinutes !== null && `Minimum age: ${ageLabel(minAgeMinutes)}`,
+    prereleases && "Pre-releases included",
+    autoUpdate !== null && `Auto-update: ${autoUpdate ? "On" : "Off"}`,
+    backupMode && `Back up first: ${BACKUP_MODE_LABELS[backupMode]}`,
   ];
   return changes.filter((change) => typeof change === "string");
+}
+
+/** What is not at its default for a service, including its group and what was skipped. */
+export function changedSettings(image: ImageItem): string[] {
+  const skipped = image.offers.filter((offer) => offer.status === "skipped");
+  return [
+    ...(image.group ? [`Group: ${image.group.name}`] : []),
+    ...describeSettings(image),
+    ...(skipped.length ? [`Skipped: ${skipped.map(latestLabel).join(", ")}`] : []),
+  ];
 }
