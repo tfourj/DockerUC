@@ -47,6 +47,20 @@ describe("grouped agent events", () => {
     expect(mixed.data?.error).toBe("timeout; checksum mismatch");
   });
 
+  test("updates that the image reports too are a group of their own", () => {
+    db.delete(events).run();
+    queueAgentEvent("agent_updated", { ...updated("nas"), coveredBy: "image_updated" });
+    queueAgentEvent("agent_updated", { ...updated("pve"), coveredBy: "image_updated" });
+    queueAgentEvent("agent_updated", updated("pi"));
+    flushGroup("agent_updated");
+    flushGroup("agent_updated image_updated");
+    const found = db.select().from(events).where(eq(events.type, "agent_updated")).orderBy(events.id).all();
+    expect(found.map(({ data }) => [data?.server, data?.coveredBy])).toEqual([
+      ["pi", undefined],
+      ["nas, pve", "image_updated"],
+    ]);
+  });
+
   test("waits for a quiet window, but no longer than the maximum", () => {
     expect(groupDelay(0, 0)).toBe(GROUP_QUIET_MS);
     expect(groupDelay(0, GROUP_MAX_MS - 10_000)).toBe(10_000);

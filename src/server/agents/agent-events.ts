@@ -1,5 +1,6 @@
 import { dropGrouped, list, queueGrouped, unique } from "../event-groups";
 import type { EmitInput } from "../events";
+import type { EventType } from "../../shared/events";
 import { compareNames } from "../../shared/sort";
 
 export type AgentEventType =
@@ -18,6 +19,8 @@ export type AgentEvent = {
   message: string;
   version: string | null;
   error?: string | null;
+  /** Another event that reports the same. Channels with both only send that one. */
+  coveredBy?: EventType;
   data: NonNullable<EmitInput["data"]>;
 };
 
@@ -25,7 +28,8 @@ export type AgentEvent = {
 export function groupedEvent(type: AgentEventType, events: AgentEvent[]): EmitInput {
   if (events.length === 1) {
     const [event] = events;
-    return { type, serverId: event.serverId, title: event.title, message: event.message, data: event.data };
+    const { serverId, title, message, coveredBy, data } = event;
+    return { type, serverId, title, message, data: coveredBy ? { ...data, coveredBy } : data };
   }
   const sorted = [...events].sort((a, b) => compareNames(a.server, b.server));
   const names = sorted.map((event) => event.server);
@@ -68,6 +72,7 @@ export function groupedEvent(type: AgentEventType, events: AgentEvent[]): EmitIn
       count,
       version: versions.join(", "),
       ...(errors.length ? { error: errors.join("; ") } : {}),
+      ...(events[0]!.coveredBy ? { coveredBy: events[0]!.coveredBy } : {}),
     },
   };
 }
@@ -77,7 +82,8 @@ export function groupedEvent(type: AgentEventType, events: AgentEvent[]): EmitIn
  * type are sent as one.
  */
 export function queueAgentEvent(type: AgentEventType, event: AgentEvent, now = Date.now()) {
-  queueGrouped(type, event.agentId, event, (events: AgentEvent[]) => groupedEvent(type, events), now);
+  const id = event.coveredBy ? `${type} ${event.coveredBy}` : type;
+  queueGrouped(id, event.agentId, event, (events: AgentEvent[]) => groupedEvent(type, events), now);
 }
 
 /** Takes back an event that was not sent yet. Returns whether there was one. */

@@ -1,7 +1,7 @@
 import { and, eq, gt, inArray } from "drizzle-orm";
 import type { WSContext, WSEvents } from "hono/ws";
 import { db } from "../db/client";
-import { agents, commands, servers } from "../db/schema";
+import { agents, commands, containers, servers } from "../db/schema";
 import { randomToken } from "../crypto/secretbox";
 import { createSession, generateEphemeralKey, type EphemeralKey, type SessionCipher } from "../crypto/session";
 import { importPublicRaw, signMessage } from "../crypto/signing";
@@ -9,6 +9,7 @@ import { emitEvent } from "../events";
 import { createLogger } from "../logger";
 import { serverSigningKey } from "../secrets";
 import type { Inventory } from "../../shared/images";
+import { isAgentImage } from "./compatibility";
 import { EnrollmentError, redeemEnrollment } from "./enroll";
 import {
   agentMessageSchema,
@@ -62,6 +63,13 @@ type InventoryHook = (agent: AgentRow, inventory: Inventory) => void;
 /** Answers a question an agent has during a command. What it throws is sent as the error. */
 type CallHandler = (agent: AgentRow, params: Record<string, unknown>) => unknown;
 type AgentRow = typeof agents.$inferSelect;
+
+/** Whether the agent is listed among the images of its server, which then reports its updates too. */
+function runsAgentImage(serverId: string): boolean {
+  const rows = db.select({ image: containers.image }).from(containers).where(eq(containers.serverId, serverId)).all();
+  return rows.some(({ image }) => isAgentImage(image));
+}
+
 function serverName(serverId: string, fallback?: string | null) {
   const server = db.select({ name: servers.name }).from(servers).where(eq(servers.id, serverId)).get();
   return server?.name ?? fallback ?? "server";
@@ -260,6 +268,7 @@ class AgentHub {
         title: `${name} updated`,
         message: `Agent on ${name} updated from v${agent.version} to v${info.version}`,
         version: info.version,
+        coveredBy: info.mode === "docker" && runsAgentImage(agent.serverId) ? "image_updated" : undefined,
         data: { server: name, version: info.version, previousVersion: agent.version },
       });
     }

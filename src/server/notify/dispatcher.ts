@@ -31,6 +31,7 @@ function eventServerIds(event: Pick<EventRow, "serverId"> & { data?: EventRow["d
 /**
  * Whether a channel gets an event. The server filter only narrows events that belong to a server,
  * so sign-ins and other install-wide events still reach every channel subscribed to them.
+ * An event that another one covers is left out where the channel gets that one.
  */
 export function channelMatches(
   channel: ChannelRow,
@@ -38,6 +39,8 @@ export function channelMatches(
 ): boolean {
   if (!channel.enabled) return false;
   if (event.type !== "test" && !channel.events.includes(event.type)) return false;
+  const { coveredBy } = event.data ?? {};
+  if (typeof coveredBy === "string" && channel.events.includes(coveredBy)) return false;
   const allowed = channel.serverIds ?? [];
   const serverIds = eventServerIds(event);
   if (allowed.length && serverIds.length && !serverIds.some((id) => allowed.includes(id))) return false;

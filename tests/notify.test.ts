@@ -41,6 +41,14 @@ describe("channel filters", () => {
     expect(channelMatches(channel({ events, serverIds: ["s2"] }), grouped)).toBe(true);
     expect(channelMatches(channel({ events, serverIds: ["s3"] }), grouped)).toBe(false);
   });
+
+  test("an event is left out where the channel gets the one that covers it", () => {
+    const covered = { type: "agent_updated", serverId: "s1", data: { coveredBy: "image_updated" } };
+    expect(channelMatches(channel({ events: ["agent_updated"] }), covered)).toBe(true);
+    expect(channelMatches(channel({ events: ["agent_updated", "image_updated"] }), covered)).toBe(false);
+    const binary = { type: "agent_updated", serverId: "s1", data: {} };
+    expect(channelMatches(channel({ events: ["agent_updated", "image_updated"] }), binary)).toBe(true);
+  });
 });
 
 describe("retry backoff", () => {

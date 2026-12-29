@@ -170,3 +170,20 @@ test("the image of DockerUC is checked while agents wait for it", async () => {
   await checkForAgentUpdates();
   expect(await looked(key)).toBe(false);
 });
+
+test("an updated agent container is marked as covered by its image", () => {
+  const key = generateSigningKey();
+  const token = createEnrollmentToken(serverId).token.split(".")[0];
+  new FakeAgent(key, crypto.randomUUID()).hello().send({ type: "enroll", token, info });
+  const connect = (set: object) => new FakeAgent(key).hello().send({ type: "status", info: { ...info, ...set } });
+  const covered = () => {
+    flushGroups();
+    const found = db.select().from(events).where(eq(events.type, "agent_updated")).all();
+    return found.map(({ data }) => data?.coveredBy);
+  };
+  connect({ version: "1.0.1" });
+  expect(covered()).toEqual(["image_updated"]);
+  // A binary agent has no image that reports it.
+  connect({ version: "1.0.2", mode: "binary" });
+  expect(covered()).toEqual(["image_updated", undefined]);
+});
