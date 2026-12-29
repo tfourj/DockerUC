@@ -6,7 +6,7 @@ export function CopyField({ value }: { value: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="bg-muted relative rounded-md border">
-      <pre className="overflow-x-auto p-3 pr-12 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap">
+      <pre className="overflow-x-auto p-3 pr-12 font-mono text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap">
         {value}
       </pre>
       <Button
