@@ -38,6 +38,26 @@
 - Dashboard with available updates, update history and event log
 - Dark and light mode
 
+## Comparison
+
+| | DockerUC | [Watchtower][1] | [WUD][2] | [Tugtainer][3] | [Diun][4] |
+| --- | --- | --- | --- | --- | --- |
+| Web UI | Yes | No | Yes | Yes | No |
+| Several servers | Yes | One per host | Yes | Yes | One per host |
+| Installs updates | Yes | Yes | Yes | Yes | No |
+| Newer version tags | Yes, by hand | No | Yes | No | Notifies |
+| Minimum age | Yes | Optional | Optional | Optional | No |
+| Undoes a failed update | Yes | No | Optional | Yes | - |
+| Data backup before updates | Yes, S3 | Own script | No | Own script | - |
+| Swarm / Kubernetes | No | No | Both | Swarm | Both |
+
+Based on the documentation of each project in December 2026. Watchtower is the maintained fork.
+
+[1]: https://github.com/nicholas-fedor/watchtower
+[2]: https://github.com/getwud/wud
+[3]: https://github.com/Quenary/tugtainer
+[4]: https://github.com/crazy-max/diun
+
 ## Tech Stack
 
 Bun, Hono, SQLite (Drizzle), Better Auth, React, Tailwind CSS, Go (agent)
