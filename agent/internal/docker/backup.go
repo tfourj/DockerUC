@@ -34,6 +34,8 @@ type Source struct {
 	Kind string `json:"kind"`
 	// Name of the volume, or path of the folder.
 	Name string `json:"name"`
+	// Extra is a folder that a script added, which no container has to mount.
+	Extra bool `json:"extra,omitempty"`
 }
 
 // Scope is a Compose project, or one container without Compose.
@@ -49,6 +51,9 @@ type BackupOptions struct {
 	Stop bool `json:"stop"`
 	// Folders includes mounted folders, not only volumes.
 	Folders bool `json:"folders"`
+	// Include and Exclude come from scripts, see selection.go.
+	Include []string `json:"include"`
+	Exclude []string `json:"exclude"`
 }
 
 // BackupReport tells what a backup holds.
@@ -170,12 +175,7 @@ func (c *Client) sourcesOf(ctx context.Context, containers []details, folders bo
 			report.Sources = append(report.Sources, source)
 		}
 	}
-	// A folder inside another one is part of it already.
-	report.Sources = slices.DeleteFunc(report.Sources, func(s Source) bool {
-		return s.Kind == kindFolder && slices.ContainsFunc(report.Sources, func(other Source) bool {
-			return other.Kind == kindFolder && other.Name != s.Name && within(s.Name, other.Name)
-		})
-	})
+	report.Sources = withoutNested(report.Sources)
 	return report, nil
 }
 
@@ -282,7 +282,12 @@ func (c *Client) Backup(ctx context.Context, opts BackupOptions, open openWriter
 		if report, err = c.sourcesOf(ctx, inside, opts.Folders); err != nil {
 			return report, err
 		}
+		if err := c.addFolders(&report, opts.Include); err != nil {
+			return report, err
+		}
 	}
+	exclude := newExclusions(opts.Exclude)
+	report.Sources = slices.DeleteFunc(report.Sources, exclude.source)
 	report.Skipped = append(report.Skipped, missing...)
 	report.Files = []string{}
 	for _, file := range files {
@@ -292,7 +297,7 @@ func (c *Client) Backup(ctx context.Context, opts BackupOptions, open openWriter
 		if len(files) == 0 {
 			return report, nil
 		}
-		err = c.writeBackup(ctx, "", nil, &report, files, open)
+		err = c.writeBackup(ctx, "", nil, nil, &report, files, open)
 		return report, err
 	}
 	mode := HelperCopy
@@ -316,23 +321,23 @@ func (c *Client) Backup(ctx context.Context, opts BackupOptions, open openWriter
 		if err != nil {
 			return report, err
 		}
-		err = c.writeBackup(ctx, helper, nil, &report, files, open)
+		err = c.writeBackup(ctx, helper, nil, exclude, &report, files, open)
 		return report, errors.Join(err, start())
 	}
-	copies, unsafe, err := c.prepareDatabases(ctx, helper, report.Sources)
+	copies, unsafe, err := c.prepareDatabases(ctx, helper, report.Sources, exclude)
 	if err != nil {
 		// The files are still worth saving as they are.
 		log.Printf("could not copy databases: %v", err)
 		unsafe = []string{"safe copies of databases (" + err.Error() + ")"}
 	}
 	report.Skipped = append(report.Skipped, unsafe...)
-	err = c.writeBackup(ctx, helper, copies, &report, files, open)
+	err = c.writeBackup(ctx, helper, copies, exclude, &report, files, open)
 	return report, err
 }
 
 // writeBackup writes the archive and adds the list of its files to the report.
-func (c *Client) writeBackup(ctx context.Context, helper string, copies databases, report *BackupReport,
-	files []File, open openWriter) error {
+func (c *Client) writeBackup(ctx context.Context, helper string, copies databases, exclude exclusions,
+	report *BackupReport, files []File, open openWriter) error {
 	listed := newListing()
 	out, err := open()
 	if err != nil {
@@ -352,7 +357,7 @@ func (c *Client) writeBackup(ctx context.Context, helper string, copies database
 		}
 	}
 	for i, source := range report.Sources {
-		if err := c.readSource(ctx, helper, i, source, copies, w, listed); err != nil {
+		if err := c.readSource(ctx, helper, i, source, copies, exclude, w, listed); err != nil {
 			return err
 		}
 	}
@@ -385,7 +390,7 @@ func writeJSON(w *tar.Writer, name string, value any) error {
 
 // readSource copies a volume from Docker's archive. Its files are named after the mount point, which is the index.
 func (c *Client) readSource(ctx context.Context, helper string, index int, source Source, copies databases,
-	w *tar.Writer, listed *listing) error {
+	exclude exclusions, w *tar.Writer, listed *listing) error {
 	// What is wrong with the storage comes from the writer and speaks for itself.
 	unreadable := func(err error) error {
 		return fmt.Errorf("could not read %s %s: %w", source.Kind, source.Name, err)
@@ -396,12 +401,15 @@ func (c *Client) readSource(ctx context.Context, helper string, index int, sourc
 		return unreadable(err)
 	}
 	defer resp.Body.Close()
-	var later []*tar.Header
+	var later, linked []*tar.Header
 	for r := tar.NewReader(resp.Body); ; {
 		header, err := r.Next()
 		if errors.Is(err, io.EOF) {
 			resp.Body.Close()
-			return c.writeDatabases(ctx, helper, copies, later, w, listed)
+			if err := c.writeDatabases(ctx, helper, copies, later, w, listed); err != nil {
+				return err
+			}
+			return c.writeLinked(ctx, helper, linked, w, listed)
 		}
 		if err != nil {
 			return unreadable(errChanged{err})
@@ -409,8 +417,18 @@ func (c *Client) readSource(ctx context.Context, helper string, index int, sourc
 		if _, rest, _ := strings.Cut(header.Name, "/"); within(rest, stagedDir) || within(rest, replacedDir) {
 			continue
 		}
-		if copies.partOf(header.Name) {
+		if source.Extra && header.Name == strconv.Itoa(index) && header.Typeflag != tar.TypeDir {
+			return fmt.Errorf("%s is a file, add its folder instead", source.Name)
+		}
+		if exclude.file(source, header.Name) || copies.partOf(header.Name) {
 			continue
+		}
+		if header.Typeflag == tar.TypeLink && exclude.file(source, header.Linkname) {
+			if copies[header.Name].File == "" {
+				linked = append(linked, header)
+				continue
+			}
+			header.Typeflag, header.Linkname = tar.TypeReg, ""
 		}
 		if copies.holds(header) {
 			later = append(later, header)
@@ -513,7 +531,7 @@ func (c *Client) Restore(ctx context.Context, scope Scope, images []ServiceImage
 	if err := json.NewDecoder(r).Decode(&sources); err != nil {
 		return err
 	}
-	if err := checkSources(sources, inside, others); err != nil {
+	if err := c.checkSources(sources, inside, others); err != nil {
 		return err
 	}
 	image := inside[0].Image
@@ -567,8 +585,8 @@ func (c *Client) Restore(ctx context.Context, scope Scope, images []ServiceImage
 	return start()
 }
 
-// checkSources makes sure that each volume still belongs to the project alone.
-func checkSources(sources []Source, inside, others []details) error {
+// checkSources makes sure that each volume still belongs to the project alone, and that folders of scripts are allowed.
+func (c *Client) checkSources(sources []Source, inside, others []details) error {
 	mounts := func(d details, source Source) bool {
 		return slices.ContainsFunc(d.Mounts, func(m mount) bool {
 			if source.Kind == kindVolume {
@@ -578,7 +596,11 @@ func checkSources(sources []Source, inside, others []details) error {
 		})
 	}
 	for _, source := range sources {
-		if !slices.ContainsFunc(inside, func(d details) bool { return mounts(d, source) }) {
+		if source.Extra {
+			if source.Kind != kindFolder || !c.permitted(source.Name) {
+				return fmt.Errorf("the folder %s was not allowed on this machine", source.Name)
+			}
+		} else if !slices.ContainsFunc(inside, func(d details) bool { return mounts(d, source) }) {
 			return fmt.Errorf("the project does not use %s %s any more", source.Kind, source.Name)
 		}
 		for _, d := range others {

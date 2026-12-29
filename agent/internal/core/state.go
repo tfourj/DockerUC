@@ -26,6 +26,8 @@ type PersistedState struct {
 	AllowUpdates bool `json:"allow_updates,omitempty"`
 	// AllowBackups lets this agent copy and restore the data of containers.
 	AllowBackups bool `json:"allow_backups,omitempty"`
+	// BackupPaths are folders that scripts may add to backups.
+	BackupPaths []string `json:"backup_paths,omitempty"`
 }
 
 func (s *PersistedState) privateKey() (ed25519.PrivateKey, error) {

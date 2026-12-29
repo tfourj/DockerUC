@@ -39,6 +39,8 @@ type Client struct {
 	StateDir string
 	// ServerURL is the address of DockerUC, to recognize its own container.
 	ServerURL string
+	// BackupPaths are the folders the owner allowed scripts to add to backups.
+	BackupPaths []string
 	// engaged are the projects that are being changed.
 	engaged   map[string]bool
 	engagedMu sync.Mutex

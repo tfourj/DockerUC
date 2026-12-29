@@ -25,6 +25,8 @@ type Component struct {
 	CanUpdate bool
 	// CanBackup allows copying and replacing the data of containers. It is set the same way.
 	CanBackup bool
+	// BackupPaths are folders that scripts may add to backups. They are set the same way.
+	BackupPaths []string
 	// ServerURL is the server this agent is paired with, known once it serves.
 	ServerURL string
 	// Hostname names the machine when it differs from the process, as in a container. May be nil or return "".

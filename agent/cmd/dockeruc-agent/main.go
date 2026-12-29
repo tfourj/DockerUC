@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,6 +51,11 @@ func component(client *docker.Client) core.Component {
 		c.Mode = core.ModeDocker
 		c.CanUpdate = os.Getenv("DOCKERUC_ALLOW_UPDATES") == "true"
 		c.CanBackup = os.Getenv("DOCKERUC_ALLOW_BACKUPS") == "true"
+		paths, err := core.CleanPaths(strings.Split(os.Getenv("DOCKERUC_BACKUP_PATHS"), ","))
+		if err != nil {
+			log.Printf("DOCKERUC_BACKUP_PATHS is ignored: %v", err)
+		}
+		c.BackupPaths = paths
 		// A container's own hostname is its id.
 		c.Hostname = sync.OnceValue(func() string {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -79,7 +85,7 @@ func main() {
 }
 
 func options(client *docker.Client, c core.Component) core.Options {
-	client.StateDir, client.ServerURL = c.StateDir, c.ServerURL
+	client.StateDir, client.ServerURL, client.BackupPaths = c.StateDir, c.ServerURL, c.BackupPaths
 	r := &reporter{read: client.Inventory, now: time.Now}
 	caller := core.NewCaller()
 	b := &backups{client: client, caller: caller, reporter: r, allowed: c.CanBackup}

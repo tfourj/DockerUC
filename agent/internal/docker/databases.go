@@ -248,7 +248,8 @@ func (d databases) partOf(name string) bool {
 }
 
 // prepareDatabases has the helper copy all databases. It returns the copies, and what could not be copied safely.
-func (c *Client) prepareDatabases(ctx context.Context, helper string, sources []Source) (databases, []string, error) {
+func (c *Client) prepareDatabases(ctx context.Context, helper string, sources []Source, exclude exclusions) (
+	databases, []string, error) {
 	if err := c.finishHelper(ctx, helper); err != nil {
 		return nil, nil, err
 	}
@@ -262,14 +263,17 @@ func (c *Client) prepareDatabases(ctx context.Context, helper string, sources []
 	}
 	found, unsafe := databases{}, []string{}
 	for _, entry := range copies {
-		if entry.Error == "" {
-			found[entry.Path] = entry
-			continue
-		}
 		index, rest, _ := strings.Cut(entry.Path, "/")
 		name := entry.Path
 		if i, err := strconv.Atoi(index); err == nil && i < len(sources) {
 			name = path.Join(sources[i].Name, rest)
+			if exclude.file(sources[i], entry.Path) {
+				continue
+			}
+		}
+		if entry.Error == "" {
+			found[entry.Path] = entry
+			continue
 		}
 		unsafe = append(unsafe, fmt.Sprintf("safe copy of database %s (%s)", name, entry.Error))
 	}

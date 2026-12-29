@@ -60,11 +60,19 @@ func (b *backups) backup(ctx context.Context, payload json.RawMessage) (core.Rep
 		ID      string `json:"id"`
 		Stop    string `json:"stop"`
 		Folders string `json:"folders"`
+		// Include and Exclude are JSON, since payloads only hold text.
+		Include string `json:"include"`
+		Exclude string `json:"exclude"`
 	}
 	if err := json.Unmarshal(payload, &command); err != nil {
 		return core.Reply{}, errors.New("the command is incomplete")
 	}
 	opts := docker.BackupOptions{Scope: command.Scope, Stop: command.Stop == "true", Folders: command.Folders == "true"}
+	for text, list := range map[string]*[]string{command.Include: &opts.Include, command.Exclude: &opts.Exclude} {
+		if text != "" && json.Unmarshal([]byte(text), list) != nil {
+			return core.Reply{}, errors.New("the command is incomplete")
+		}
+	}
 	log.Printf("backing up %s", command.Project+command.Service)
 
 	var writer *backup.Writer

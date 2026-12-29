@@ -65,6 +65,9 @@ type AgentInfo struct {
 	CanControl bool `json:"canControl"`
 	// CanBackup tells the server that the owner allowed to copy and replace the data of containers.
 	CanBackup bool `json:"canBackup"`
+	// BackupPaths are the folders the owner allowed scripts to add to backups. It is never null, which tells the server
+	// that this agent can select files.
+	BackupPaths []string `json:"backupPaths"`
 }
 
 // CurrentInfo describes this agent and its machine.
@@ -77,15 +80,16 @@ func CurrentInfo(c Component) AgentInfo {
 		hostname, _ = os.Hostname()
 	}
 	return AgentInfo{
-		Version:    c.Version,
-		Protocol:   ProtocolVersion,
-		OS:         runtime.GOOS,
-		Arch:       runtime.GOARCH,
-		Hostname:   hostname,
-		Mode:       c.Mode,
-		CanUpdate:  c.CanUpdate,
-		CanControl: c.CanUpdate,
-		CanBackup:  c.CanBackup,
+		Version:     c.Version,
+		Protocol:    ProtocolVersion,
+		OS:          runtime.GOOS,
+		Arch:        runtime.GOARCH,
+		Hostname:    hostname,
+		Mode:        c.Mode,
+		CanUpdate:   c.CanUpdate,
+		CanControl:  c.CanUpdate,
+		CanBackup:   c.CanBackup,
+		BackupPaths: append([]string{}, c.BackupPaths...),
 	}
 }
 
