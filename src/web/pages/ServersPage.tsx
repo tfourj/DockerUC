@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Boxes,
@@ -74,62 +74,72 @@ function AgentLine({ agent }: { agent: Agent }) {
   );
 }
 
+type PermissionProps = { label: string; on: boolean; children: ReactNode };
+
+/** A dot with the details on hover. A click opens them too, since touch screens have no hover. */
+function Permission({ label, on, children }: PermissionProps) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Tooltip open={open} onOpenChange={setOpen}>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          className="flex items-center gap-1.5"
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            // Otherwise a click closes it.
+            event.preventDefault();
+            setOpen(true);
+          }}
+        >
+          <span className={cn("size-2 rounded-full", on ? "bg-success" : "bg-destructive")} />
+          {label}
+          <span className="sr-only">{on ? "allowed" : "not allowed"}</span>
+        </button>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-72">
+        <p className="font-medium">
+          {label} {on ? "allowed" : "not allowed"}
+        </p>
+        {children}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+function folderHint({ backupPaths, mode }: Agent): string {
+  if (!backupPaths) return "Scripts can add folders to backups with a newer agent";
+  const setting = mode === "docker" ? "DOCKERUC_BACKUP_PATHS on this agent" : "dockeruc-agent allow-backup-paths";
+  return `${backupPaths.length ? "Scripts may add these to backups. Change" : "Allow"} them with ${setting}`;
+}
+
 /** What was allowed on the machine, with the setting that does it. */
 function Permissions({ agent }: { agent: Agent }) {
   const permissions = [
     { label: "Updates", on: agent.canUpdate, name: "UPDATES" },
     { label: "Backups", on: agent.canBackup, name: "BACKUPS" },
   ];
+  const folders = agent.backupPaths ?? [];
   return (
     <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
       {permissions.map(({ label, on, name }) => (
-        <Tooltip key={name}>
-          <TooltipTrigger asChild>
-            <button type="button" className="flex items-center gap-1.5">
-              <span className={cn("size-2 rounded-full", on ? "bg-success" : "bg-destructive")} />
-              {label}
-              <span className="sr-only">{on ? "allowed" : "not allowed"}</span>
-            </button>
-          </TooltipTrigger>
-          <TooltipContent className="max-w-72">
-            <p className="font-medium">
-              {label} {on ? "allowed" : "not allowed"}
-            </p>
-            <p>
-              {agent.mode === "docker"
-                ? `DOCKERUC_ALLOW_${name} is ${on ? "" : "not "}set to "true" on this agent`
-                : `Change it with dockeruc-agent allow-${name.toLowerCase()} ${on ? "off" : "on"}`}
-            </p>
-          </TooltipContent>
-        </Tooltip>
+        <Permission key={name} label={label} on={on}>
+          <p>
+            {agent.mode === "docker"
+              ? `DOCKERUC_ALLOW_${name} is ${on ? "" : "not "}set to "true" on this agent`
+              : `Change it with dockeruc-agent allow-${name.toLowerCase()} ${on ? "off" : "on"}`}
+          </p>
+        </Permission>
       ))}
+      <Permission label="Folders" on={folders.length > 0}>
+        {folders.map((folder) => (
+          <p key={folder} className="font-mono wrap-anywhere">
+            {folder}
+          </p>
+        ))}
+        <p>{folderHint(agent)}</p>
+      </Permission>
     </span>
-  );
-}
-
-/** Folders that scripts may add to backups, with the setting that changes them. */
-function ScriptFolders({ paths, mode }: { paths: string[]; mode: Agent["mode"] }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button type="button" className="max-w-full text-left">
-          {paths.map((path) => (
-            <span key={path} className="block wrap-anywhere">
-              {path}
-            </span>
-          ))}
-          {!paths.length && "None"}
-        </button>
-      </TooltipTrigger>
-      <TooltipContent className="max-w-72">
-        <p className="font-medium">Folders scripts may add to backups</p>
-        <p>
-          {mode === "docker"
-            ? "Change them with DOCKERUC_BACKUP_PATHS on this agent"
-            : "Change them with dockeruc-agent allow-backup-paths"}
-        </p>
-      </TooltipContent>
-    </Tooltip>
   );
 }
 
@@ -265,14 +275,6 @@ function ServerCard({ server, onEdit, onInstall }: { server: ServerItem; onEdit:
             <dd>
               <Permissions agent={agent} />
             </dd>
-            {agent.canBackup && agent.backupPaths && (
-              <>
-                <dt className="text-muted-foreground">Script folders</dt>
-                <dd className="min-w-0">
-                  <ScriptFolders paths={agent.backupPaths} mode={agent.mode} />
-                </dd>
-              </>
-            )}
             {facts.map(([name, value]) => (
               <div key={name} className="contents">
                 <dt className="text-muted-foreground">{name}</dt>
