@@ -60,6 +60,7 @@ function AgentLine({ agent }: { agent: Agent }) {
           v{agent.latestVersion} available
         </Badge>
       )}
+      {!updating && agent.needsServer && <Badge variant="secondary">Update DockerUC first</Badge>}
       {agent.updateStatus === "failed" && (
         <Tooltip>
           <TooltipTrigger asChild>
@@ -196,7 +197,10 @@ function ServerMenu({ server, onEdit, onInstall }: { server: ServerItem; onEdit:
         </DropdownMenuItem>
         {agent?.mode === "binary" && (
           <>
-            <DropdownMenuItem onClick={() => update.mutate(undefined)} disabled={!ready || update.isPending}>
+            <DropdownMenuItem
+              onClick={() => update.mutate(undefined)}
+              disabled={!ready || !!agent.needsServer || update.isPending}
+            >
               <RefreshCw />
               Update agent
             </DropdownMenuItem>

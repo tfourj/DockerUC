@@ -160,6 +160,8 @@ function ControlItems({ image }: { image: ImageItem }) {
   );
 }
 
+const canInstall = ({ updating, busy, needsServer }: ImageItem) => !updating && !busy && !needsServer;
+
 /** Installs a newer version after a confirmation, since going back can need a backup. */
 function VersionItem({ image, version, onClosed }: { image: ImageItem; version: string; onClosed: () => void }) {
   const install = useAction(() => api.post(`/images/${image.id}/version`, { tag: version }), {
@@ -171,7 +173,7 @@ function VersionItem({ image, version, onClosed }: { image: ImageItem; version: 
     <ConfirmAction
       onClosed={onClosed}
       trigger={
-        <DropdownMenuItem onSelect={(e) => e.preventDefault()} disabled={image.updating || !!image.busy}>
+        <DropdownMenuItem onSelect={(e) => e.preventDefault()} disabled={!canInstall(image)}>
           <CircleArrowUp />
           <span className="truncate">Update to {version}</span>
         </DropdownMenuItem>
@@ -293,11 +295,16 @@ export function ImageMenu({ image }: { image: ImageItem }) {
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-56">
+          {image.needsServer && (
+            <DropdownMenuLabel className="text-muted-foreground text-xs font-normal">
+              Update DockerUC to v{image.needsServer} first
+            </DropdownMenuLabel>
+          )}
           {image.builds.map((build) => (
             <DropdownMenuItem
               key={build.digest}
               onClick={() => update.mutate(build.digest)}
-              disabled={image.updating || !!image.busy}
+              disabled={!canInstall(image)}
             >
               <CircleArrowUp />
               <span className="truncate">{installLabel(image, build)}</span>

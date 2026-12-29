@@ -22,6 +22,8 @@ export type Agent = {
   latestVersion: string | null;
   lastUpdateError: string | null;
   updateAvailable: boolean;
+  /** DockerUC version that has to be installed before this update. */
+  needsServer: string | null;
   /** Container updates were allowed on the machine. */
   canUpdate: boolean;
   /** Backups were allowed on the machine. */
@@ -122,6 +124,8 @@ export type ImageItem = ServiceSettings & {
   builds: InstallableBuild[];
   /** Tags of newer versions that can be installed. */
   versions: string[];
+  /** For an agent: the DockerUC version that has to be installed first. */
+  needsServer: string | null;
   /** Whether newer builds are installed automatically. */
   auto: boolean;
   /** The agent may start and stop containers. */
