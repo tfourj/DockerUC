@@ -113,6 +113,7 @@ export function startBackup(scope: BackupScope, options: BackupOptions): string 
   const send = () => {
     const files = { include: JSON.stringify(selected.include), exclude: JSON.stringify(selected.exclude) };
     const payload = { project, service, id, stop: String(stop), folders: String(folders), ...files };
+    log.info("backup started", { server: server.name, project: scopeLabel(scope), kind });
     agentHub.send(agent!.id, "backup-project", { ttlMs: JOB_MS, payload });
   };
   const run = beginRun(scope, { on: "backup", kind, backupId: id });
@@ -153,6 +154,7 @@ export function startRestore(backup: BackupRow): string | null {
     .where(eq(backups.id, id))
     .run();
   const payload = { project, service, id, chunks: String(chunks), images: JSON.stringify(images) };
+  log.info("restore started", { server: backup.serverName, project: scopeLabel(backup), path: backup.path });
   agentHub.send(agent!.id, "restore-project", { ttlMs: JOB_MS, payload });
   return null;
 }
@@ -219,6 +221,7 @@ export async function deleteBackup(backup: BackupRow) {
   try {
     await deleteObjects(backup, 0, backup.chunks + backup.indexChunks);
     db.delete(backups).where(eq(backups.id, backup.id)).run();
+    log.info("backup deleted", { path: backup.path });
   } finally {
     deleting.delete(backup.id);
   }

@@ -44,7 +44,10 @@ function sendUpdate(agentId: string, id: ServiceId, { image, digest, tag }: Inst
   markUpdating(id, install);
   const { project, service } = id;
   const payload = { project, service, image, digest, ...(tag ? { tag } : {}) };
-  const send = () => agentHub.send(agentId, "update-container", { ttlMs: UPDATE_TTL_MS, payload });
+  const send = () => {
+    log.info("container update started", { serverId: id.serverId, ...payload });
+    agentHub.send(agentId, "update-container", { ttlMs: UPDATE_TTL_MS, payload });
+  };
   const run = beginRun(id, { on: "update", service, image, tag });
   if (!run) return void send();
   void runBefore(run)
@@ -252,6 +255,7 @@ agentHub.onAck((command, ack) => {
   const target = targetOf({ digest, tag });
   const id = { serverId: agent.serverId, project, service };
   if (ack.ok) {
+    log.info("container update done", { ...id, target });
     saveServiceUpdate(id, { status: null, target, error: null, changedAt: new Date() });
     afterUpdate(id, null);
   } else {
