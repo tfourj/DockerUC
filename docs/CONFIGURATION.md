@@ -17,10 +17,11 @@
 | `ENCRYPTION_SECRET`  | generated               | Key for encrypting stored credentials and backups                |
 | `TRUST_PROXY`        | `true`                  | Set to `false` without a reverse proxy, or IPs can be faked      |
 | `TZ`                 | `UTC`                   | Default timezone for `{time}` in notifications                   |
-| `LOG_LEVEL`          | `info`                  | `debug`, `info`, `warn` or `error`                               |
+| `LOG_LEVEL`          | `info`                  | `debug`, `info`, `warn` or `error`, unless set in the settings   |
 | `LOG_BUFFER_SIZE`    | `5000`                  | Recent log lines kept in memory for the **Logs** page            |
 
-With `LOG_LEVEL` set to `debug`, **Logs** also lists each image that was checked and each notification that was sent.
+**Log level** in **Settings → General** overrides `LOG_LEVEL` without a restart. With **Debug**, **Logs** also lists each
+image that was checked and each notification that was sent.
 
 Missing secrets are generated into `/data/secrets.json`. All data lives in the `/data` volume; back it up as a whole.
 Without the encryption secret, stored credentials and backups cannot be decrypted and agents must be paired again.
