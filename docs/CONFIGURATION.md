@@ -165,7 +165,8 @@ This is off until you allow it on each machine:
 **Allow container updates** in the install dialog does this for new agents. Then use **Update now** in an image menu, or
 turn on **Update containers automatically** under **Edit** in the server menu. **Auto-update** in the image menu
 overrides that for one service, for example to keep a database out. Automatic updates wait for the minimum age and
-leave out ignored, skipped and stopped services.
+leave out ignored, skipped and stopped services. Each server updates one service at a time. The others show **Queued**,
+with the reason on hover.
 
 The agent pulls the exact build DockerUC checked and replaces the container with the same settings, networks and
 volumes. If the new container stops within 10 seconds or its health check fails, the old one is started again, you get
