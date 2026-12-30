@@ -273,6 +273,8 @@ to keep:
 | Weekly          | 8       | The newest of each week, from Monday    |
 | Monthly         | 5       | The newest of each month                |
 
+**Daily** lists each project once, with its newest backup. Click it to see all of them.
+
 A backup stays as long as one rule keeps it. Days, weeks and months without a backup do not count. New numbers apply after
 the next backup of the project.
 
