@@ -186,7 +186,14 @@ async function checkImage(row: ImageRow, needs: Need[]): Promise<CheckResult> {
     nameInstalled({ ...row, ...remote });
     const known = new Set(row.newer.map(({ tag }) => tag));
     const moved = remote.digest !== row.digest || remote.newer.some(({ tag }) => !known.has(tag));
-    return { changed: row.digest !== null && moved };
+    const changed = row.digest !== null && moved;
+    const { digest, version } = remote;
+    log.debug("image checked", { image: row.key, digest, version });
+    if (changed) {
+      const versions = remote.newer.map(({ tag }) => tag).filter((tag) => !known.has(tag));
+      log.info("newer image found", { image: row.key, digest, version, newVersions: versions });
+    }
+    return { changed };
   } catch (error) {
     const message = reason(error);
     const failures = row.failures + 1;
@@ -260,7 +267,10 @@ export function checkImages(keys: string[], why: CheckReason, opts: { onlyNew?: 
       if (checked) {
         failures.sort((a, b) => compareNames(a.key, b.key));
         const result = { images: checked, changed, failures };
-        db.insert(checkRuns).values({ reason: why, startedAt, finishedAt: new Date(), ...result }).run();
+        const finishedAt = new Date();
+        db.insert(checkRuns).values({ reason: why, startedAt, finishedAt, ...result }).run();
+        const durationMs = finishedAt.getTime() - startedAt.getTime();
+        log.info("image check done", { reason: why, images: checked, changed, failed: failures.length, durationMs });
       }
       notifyDueUpdates();
       notifyFailed(failed);

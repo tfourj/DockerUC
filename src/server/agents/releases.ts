@@ -121,6 +121,7 @@ async function refreshReleases(): Promise<boolean> {
   }
   rememberRelease(latest, lastError);
   if (lastError) log.warn("agent release check failed", { error: lastError });
+  else log.info("agent release check done", { latest: latest?.version ?? null });
   return true;
 }
 
