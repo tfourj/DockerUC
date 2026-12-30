@@ -4,6 +4,7 @@ import type { CheckFailure, CheckReason } from "@shared/checks";
 import type { ChannelType } from "@shared/channels";
 import type { EventType, Severity } from "@shared/events";
 import type { ImageStatus, Offer, TagPolicy, UpdateLevel } from "@shared/images";
+import type { LogLevel } from "@shared/log-buffer";
 import type { TimePreferences } from "@shared/time";
 
 export type Agent = {
@@ -304,6 +305,8 @@ export type AppSettings = {
   coolifyNames: boolean;
   showDigests: boolean;
   eventRetentionDays: number;
+  /** Null uses the level from the environment. */
+  logLevel: LogLevel | null;
   time: TimePreferences;
   templates: Record<string, { title: string; body: string }>;
 };
@@ -316,6 +319,8 @@ export type SystemInfo = {
   commit: string | null;
   baseUrl: string;
   agentRepo: string;
+  /** Log level from the environment. */
+  defaultLogLevel: LogLevel;
   timezone: string;
   latestAgent: LatestRelease;
   latestAgentError: string | null;

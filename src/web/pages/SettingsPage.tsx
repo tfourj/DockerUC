@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { DEFAULT_TEMPLATE, EVENT_LABELS, EVENT_TYPES, TEMPLATE_VARIABLES, type EventType } from "@shared/events";
 import { TAG_POLICIES, TAG_POLICY_LABELS, type TagPolicy } from "@shared/images";
+import type { LogLevel } from "@shared/log-buffer";
 import { matchTemplatePreset, TEMPLATE_PRESETS } from "@shared/template-presets";
 import { AgeInput } from "@/components/AgeInput";
 import { Field, SwitchRow } from "@/components/common";
@@ -40,6 +41,44 @@ type SettingsResponse = { settings: AppSettings; system: SystemInfo };
 
 /** Select value shown when the templates match no preset. Radix Select does not allow an empty value. */
 const CUSTOM_PRESET = "custom";
+
+const LOG_LEVEL_LABELS: Record<LogLevel, string> = {
+  debug: "Debug",
+  info: "Info",
+  warn: "Warnings",
+  error: "Errors",
+};
+/** Select value for the level from the environment. */
+const DEFAULT_LEVEL = "default";
+
+function LogLevelField({
+  value,
+  fallback,
+  onChange,
+}: {
+  value: LogLevel | null;
+  fallback: LogLevel;
+  onChange: (level: LogLevel | null) => void;
+}) {
+  const change = (level: string) => onChange(level === DEFAULT_LEVEL ? null : (level as LogLevel));
+  return (
+    <Field label="Log level" htmlFor="log-level" help="Debug also logs each checked image and sent notification">
+      <Select value={value ?? DEFAULT_LEVEL} onValueChange={change}>
+        <SelectTrigger id="log-level" className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={DEFAULT_LEVEL}>Default ({LOG_LEVEL_LABELS[fallback]})</SelectItem>
+          {Object.entries(LOG_LEVEL_LABELS).map(([level, label]) => (
+            <SelectItem key={level} value={level}>
+              {label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </Field>
+  );
+}
 
 function NumberField({
   label,
@@ -138,6 +177,11 @@ function GeneralTab({ data, onSave }: { data: SettingsResponse; onSave: (p: Part
             value={s.eventRetentionDays}
             min={1}
             onChange={(v) => setS({ ...s, eventRetentionDays: v })}
+          />
+          <LogLevelField
+            value={s.logLevel}
+            fallback={sys.defaultLogLevel}
+            onChange={(logLevel) => setS({ ...s, logLevel })}
           />
           <div className="grid gap-4 sm:col-span-2">
             <SwitchRow label="Group updates in one notification" help="Off sends one for each image">
