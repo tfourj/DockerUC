@@ -136,6 +136,8 @@ export type ImageItem = ServiceSettings & {
   busy: "running" | "restoring" | null;
   updating: boolean;
   updateError: string | null;
+  /** Why its automatic update has not started yet, null when none is due. */
+  queued: string | null;
 };
 
 export type SettingsGroup = ServiceSettings & { id: string; name: string };

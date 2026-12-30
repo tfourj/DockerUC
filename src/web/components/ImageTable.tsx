@@ -75,11 +75,12 @@ function StatusBadge({ image }: { image: ImageItem }) {
   if (image.busy) return <ToneBadge tone="info">Backing up</ToneBadge>;
   if (image.updating) return <ToneBadge tone="info">Updating</ToneBadge>;
   if (image.updateError) return <ToneBadge tone="error">Update failed</ToneBadge>;
+  if (image.queued) return <ToneBadge tone="info">Queued</ToneBadge>;
   return <ToneBadge tone={STATUS_TONES[image.status]}>{STATUS_LABELS[image.status]}</ToneBadge>;
 }
 
 function StatusCell({ image }: { image: ImageItem }) {
-  const detail = image.updating || image.busy ? null : (image.updateError ?? statusDetail(image));
+  const detail = image.updating || image.busy ? null : (image.updateError ?? image.queued ?? statusDetail(image));
   const badge = <StatusBadge image={image} />;
   if (!detail) return badge;
   return (
