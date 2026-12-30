@@ -15,6 +15,8 @@ export interface LogEntry {
 export interface LogQuery {
   /** Only entries with a larger id, for incremental polling. */
   after?: number;
+  /** Only entries up to this id, to keep the pages of a list in place. */
+  until?: number;
   minLevel?: LogLevel;
   /** Exact scope or a parent scope ("sync" also matches "sync.hooks"). */
   scope?: string;
@@ -44,6 +46,7 @@ export class LogBuffer {
     const scope = options.scope?.trim();
     const matches = this.entries.filter((e) => {
       if (options.after !== undefined && e.id <= options.after) return false;
+      if (options.until !== undefined && e.id > options.until) return false;
       if (LOG_LEVELS[e.level] < min) return false;
       if (scope && e.scope !== scope && !e.scope?.startsWith(`${scope}.`)) return false;
       if (q) {

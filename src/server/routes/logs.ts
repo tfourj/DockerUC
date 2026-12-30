@@ -2,23 +2,33 @@ import { Hono } from "hono";
 import { LOG_LEVELS, logBuffer, type LogLevel } from "../log-buffer";
 
 const isLevel = (value: string | undefined): value is LogLevel => Boolean(value && value in LOG_LEVELS);
+const positive = (value: string | undefined) => Math.max(0, Math.floor(Number(value)) || 0);
 
-/** Recent server log lines, filtered by level, scope and text. Polled with `after` for new lines. */
+/**
+ * A page of the recent server log lines, newest first, filtered by level, scope and text. Lines after `until` are
+ * left out, so that pages stay the same while new lines arrive. Without `page`, all matching lines are returned.
+ */
 export const logRoutes = new Hono().get("/", (c) => {
-  const after = Number(c.req.query("after"));
-  const limit = Number(c.req.query("limit"));
   const level = c.req.query("level");
-  const configured = (process.env.LOG_LEVEL ?? "info").toLowerCase();
-  return c.json({
-    entries: logBuffer.query({
-      after: Number.isFinite(after) && after > 0 ? after : undefined,
+  const matches = logBuffer
+    .query({
+      until: positive(c.req.query("until")) || undefined,
       minLevel: isLevel(level) ? level : undefined,
       scope: c.req.query("scope") || undefined,
       q: c.req.query("q")?.slice(0, 200) || undefined,
-      limit: Number.isFinite(limit) && limit > 0 ? Math.min(limit, 1000) : undefined,
-    }),
+      limit: Infinity,
+    })
+    .reverse();
+  const asked = positive(c.req.query("page"));
+  const pageSize = asked ? Math.min(100, positive(c.req.query("pageSize")) || 50) : Math.max(1, matches.length);
+  const pages = Math.max(1, Math.ceil(matches.length / pageSize));
+  const page = Math.min(asked || 1, pages);
+  return c.json({
+    entries: matches.slice((page - 1) * pageSize, page * pageSize),
+    total: matches.length,
+    page,
+    pages,
     lastId: logBuffer.lastId,
     scopes: logBuffer.scopes(),
-    logLevel: isLevel(configured) ? configured : "info",
   });
 });
