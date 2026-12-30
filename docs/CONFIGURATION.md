@@ -169,7 +169,7 @@ This is off until you allow it on each machine:
 turn on **Update containers automatically** under **Edit** in the server menu. **Auto-update** in the image menu
 overrides that for one service, for example to keep a database out. Automatic updates wait for the minimum age and
 leave out ignored, skipped and stopped services. Each server updates one service at a time. The others show **Queued**,
-with the reason on hover.
+with the reason on hover. **Auto-update** in **Servers** shows where they are on.
 
 The agent pulls the exact build DockerUC checked and replaces the container with the same settings, networks and
 volumes. If the new container stops within 10 seconds or its health check fails, the old one is started again, you get
@@ -228,7 +228,7 @@ later. **Backups** has a tab for each kind, and one for those made by hand.
 
 The dots in **Servers** show whether updates and backups are allowed on a machine.
 
-If the backup before an update fails, nothing is updated. **Back up now** under **By hand** makes one at any time.
+The status is **Backing up** until the update starts. If the backup before an update fails, nothing is updated. **Back up now** under **By hand** makes one at any time.
 
 By default containers keep running during a backup. SQLite databases are then copied with SQLite itself and checked, so
 they are safe to restore. This needs agent 0.4.0 or newer, and free space on the machine for the copies. A database
