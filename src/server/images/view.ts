@@ -121,6 +121,8 @@ function serialize(row: ServiceRow, busy: ReturnType<typeof busyProjects>) {
     canUpdate: agent?.canUpdate ?? false,
     canControl: agent?.canControl ?? false,
     canBackup: agent?.canBackup ?? false,
+    /** Whether its project is backed up before each update. */
+    backupFirst: (settings.backupMode ?? server.backupMode) !== "off",
     /** Whether its project is being backed up or restored. */
     busy: busy.get(`${server.id}\n${container.project || `/${container.service}`}`) ?? null,
     updating: isUpdating(update),

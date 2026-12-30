@@ -37,6 +37,8 @@ export function serializeServer(server: ServerRow, images: ImageView[] = listIma
     counts: {
       projects: new Set(images.map((i) => i.project).filter(Boolean)).size,
       services: images.length,
+      /** Services whose newer builds are installed automatically. */
+      auto: images.filter((i) => i.auto).length,
       updates: images.filter((i) => i.status === "update").length,
       errors: images.filter((i) => i.status === "error").length,
     },

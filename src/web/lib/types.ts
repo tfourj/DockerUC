@@ -53,7 +53,7 @@ export type ServerItem = {
   backupFolders: boolean;
   createdAt: string;
   agent: Agent | null;
-  counts: { projects: number; services: number; updates: number; errors: number };
+  counts: { projects: number; services: number; auto: number; updates: number; errors: number };
 };
 
 type InstallMethods = { command: string; compose: string };
@@ -133,6 +133,8 @@ export type ImageItem = ServiceSettings & {
   /** The agent may start and stop containers. */
   canControl: boolean;
   canBackup: boolean;
+  /** Its project is backed up before each update. */
+  backupFirst: boolean;
   /** Set while its project is backed up or restored. */
   busy: "running" | "restoring" | null;
   updating: boolean;

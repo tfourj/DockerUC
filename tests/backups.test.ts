@@ -135,7 +135,12 @@ describe("backups", () => {
   });
 
   test("an update waits for the backup of its project", () => {
+    expect(view().backupFirst).toBe(false);
     mode("live");
+    expect(view().backupFirst).toBe(true);
+    saveServiceUpdate(row().container, { backupMode: "off" });
+    expect(view().backupFirst).toBe(false);
+    saveServiceUpdate(row().container, { backupMode: null });
     expect(startUpdate(row())).toBeNull();
     expect(sent("update-container")).toHaveLength(0);
     expect(view()).toMatchObject({ updating: true, busy: "running" });

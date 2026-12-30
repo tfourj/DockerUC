@@ -6,9 +6,11 @@ import { db } from "../src/server/db/client";
 import { commands, events, images, scriptRuns, servers } from "../src/server/db/schema";
 import { saveInventory } from "../src/server/images/inventory";
 import { notifyUpdates } from "../src/server/images/notify";
-import { mayAutoUpdate, queuedUpdates, runAutoUpdates, saveServiceUpdate, startUpdate } from "../src/server/images/updates";
+import { mayAutoUpdate, queuedUpdates, runAutoUpdates } from "../src/server/images/updates";
+import { saveServiceUpdate, startUpdate } from "../src/server/images/updates";
 import { listImages, serviceRows } from "../src/server/images/view";
 import { imageRoutes } from "../src/server/routes/images";
+import { listServers } from "../src/server/routes/servers";
 import type { InventoryItem } from "../src/shared/images";
 import { FakeAgent, info } from "./fake-agent";
 
@@ -277,6 +279,16 @@ describe("container updates", () => {
     const response = await imageRoutes.request("/");
     const { images: listed } = (await response.json()) as { images: { queued: string | null }[] };
     expect(listed.filter(({ queued }) => queued)).toHaveLength(1);
+  });
+
+  test("servers count the services that update automatically", () => {
+    const counts = () => listServers().find(({ id }) => id === serverId)!.counts;
+    report(item(), item({ service: "other", container: "web-other-1" }));
+    expect(counts()).toMatchObject({ services: 2, auto: 0 });
+    auto(true);
+    expect(counts().auto).toBe(2);
+    own({ autoUpdate: false });
+    expect(counts().auto).toBe(1);
   });
 
   test("updates stay queued while the agent is not connected", () => {
