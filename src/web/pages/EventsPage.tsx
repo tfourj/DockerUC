@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Activity, ChevronLeft, ChevronRight, RotateCw } from "lucide-react";
+import { Activity, RotateCw } from "lucide-react";
 import { EVENT_LABELS, EVENT_TYPES } from "@shared/events";
 import { EmptyState, ToneBadge, severityTone, type Tone } from "@/components/common";
+import { Pager } from "@/components/Pager";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -149,25 +150,7 @@ export function EventsPage() {
         </Card>
       )}
 
-      {pages > 1 && (
-        <div className="flex items-center justify-end gap-2">
-          <span className="text-muted-foreground text-sm">
-            Page {page} of {pages}
-          </span>
-          <Button variant="outline" size="icon" disabled={page <= 1} onClick={() => setPage(page - 1)} aria-label="Previous">
-            <ChevronLeft />
-          </Button>
-          <Button
-            variant="outline"
-            size="icon"
-            disabled={page >= pages}
-            onClick={() => setPage(page + 1)}
-            aria-label="Next"
-          >
-            <ChevronRight />
-          </Button>
-        </div>
-      )}
+      <Pager page={page} pages={pages} onChange={setPage} />
     </>
   );
 }
