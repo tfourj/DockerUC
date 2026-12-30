@@ -1,4 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { logBuffer } from "../src/server/log-buffer";
+import { createLogger } from "../src/server/logger";
 import { appSettingsSchema, getSettings, updateSettings } from "../src/server/settings";
 import { patchSchema } from "../src/server/routes/util";
 
@@ -15,6 +17,22 @@ describe("settings", () => {
     const next = updateSettings(patch);
     expect(next.imageCheckMinutes).toBe(60);
     expect(next.eventRetentionDays).toBe(30);
+  });
+
+  test("the log level applies at once, and null goes back to the environment", () => {
+    const silent = spyOn(console, "log").mockImplementation(() => {});
+    const before = logBuffer.lastId;
+    const log = createLogger("test.level");
+    try {
+      log.debug("hidden");
+      updateSettings({ logLevel: "debug" });
+      log.debug("shown");
+    } finally {
+      updateSettings({ logLevel: null });
+      silent.mockRestore();
+    }
+    log.debug("hidden again");
+    expect(logBuffer.query({ after: before, scope: "test.level" }).map(({ msg }) => msg)).toEqual(["shown"]);
   });
 
   test("rejects unknown timezones", () => {

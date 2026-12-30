@@ -22,11 +22,14 @@ import { startDispatcher, stopDispatcher } from "./notify/dispatcher";
 import { agentPublicRoutes } from "./routes/agent-public";
 import { apiRoutes } from "./routes/api";
 import { startScriptChecks } from "./scripts/check";
+import { getSettings } from "./settings";
 import { serveWeb } from "./static";
 
 const log = createLogger("server");
 
 runMigrations();
+// Applies the saved log level from the start.
+getSettings();
 agentHub.reset();
 agentHub.onInventory((agent, inventory) => saveInventory(agent.serverId, inventory));
 startDispatcher();

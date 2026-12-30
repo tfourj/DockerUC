@@ -1,8 +1,16 @@
 import { LOG_LEVELS, logBuffer, type LogLevel as Level } from "./log-buffer";
 
-function threshold(): number {
-  const value = (process.env.LOG_LEVEL ?? "info").toLowerCase() as Level;
-  return LOG_LEVELS[value] ?? LOG_LEVELS.info;
+/** The level from the environment, used until the settings are read and when they name none. */
+export function defaultLogLevel(): Level {
+  const value = (process.env.LOG_LEVEL ?? "info").toLowerCase();
+  return value in LOG_LEVELS ? (value as Level) : "info";
+}
+
+let chosen: Level | null = null;
+
+/** Changes the level for all later lines. Null goes back to the one from the environment. */
+export function setLogLevel(level: Level | null) {
+  chosen = level;
 }
 
 function serializeError(value: unknown) {
@@ -11,7 +19,7 @@ function serializeError(value: unknown) {
 }
 
 function write(level: Level, scope: string, msg: string, fields?: Record<string, unknown>) {
-  if (LOG_LEVELS[level] < threshold()) return;
+  if (LOG_LEVELS[level] < LOG_LEVELS[chosen ?? defaultLogLevel()]) return;
   const entry: Record<string, unknown> = { ts: new Date().toISOString(), level, scope, msg };
   if (fields) {
     for (const [key, value] of Object.entries(fields)) entry[key] = serializeError(value);

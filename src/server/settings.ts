@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "./db/client";
 import { settings } from "./db/schema";
+import { setLogLevel } from "./logger";
 import { MAX_AGE_MINUTES, TAG_POLICIES } from "../shared/images";
 import { DEFAULT_TIME_PREFERENCES, TIME_FORMATS, TIME_STYLES, isValidTimeZone } from "../shared/time";
 
@@ -22,6 +23,8 @@ export const appSettingsSchema = z.object({
   /** Show the short digest of images that state no version, unless a service or group overrides it. */
   showDigests: z.boolean().default(false),
   eventRetentionDays: z.number().int().min(1).max(3650).default(90),
+  /** Lines below this level are not logged. Null uses LOG_LEVEL. */
+  logLevel: z.enum(["debug", "info", "warn", "error"]).nullable().default(null),
   time: z
     .object({
       timezone: z.string().refine(isValidTimeZone, "Unknown timezone").nullable().default(null),
@@ -39,13 +42,18 @@ export type AppSettings = z.infer<typeof appSettingsSchema>;
 const KEY = "app";
 let cache: AppSettings | null = null;
 
+function remember(next: AppSettings): AppSettings {
+  cache = next;
+  setLogLevel(next.logLevel);
+  return next;
+}
+
 export function getSettings(): AppSettings {
   if (cache) return cache;
   const row = db.select().from(settings).where(eq(settings.key, KEY)).get();
   const raw = row ? JSON.parse(row.value) : {};
   const parsed = appSettingsSchema.safeParse(raw);
-  cache = parsed.success ? parsed.data : appSettingsSchema.parse({});
-  return cache;
+  return remember(parsed.success ? parsed.data : appSettingsSchema.parse({}));
 }
 
 export function updateSettings(patch: Partial<AppSettings>): AppSettings {
@@ -55,8 +63,7 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
     .values({ key: KEY, value })
     .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: new Date() } })
     .run();
-  cache = next;
-  return next;
+  return remember(next);
 }
 
 /** The timezone for schedules and notifications. Undefined is the one of the process. */

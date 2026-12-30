@@ -3,6 +3,7 @@ import { checkForAgentUpdates, latestAgentRelease } from "../agents/releases";
 import { COMMIT, VERSION } from "../build-info";
 import { env } from "../env";
 import { changeSettings } from "../images/checker";
+import { defaultLogLevel } from "../logger";
 import { appSettingsSchema, getSettings, updateSettings } from "../settings";
 import { parseBody, patchSchema } from "./util";
 
@@ -18,6 +19,7 @@ export function systemInfo() {
     commit: COMMIT,
     baseUrl: env.baseUrl,
     agentRepo: env.agentRepo,
+    defaultLogLevel: defaultLogLevel(),
     timezone: process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
 }
