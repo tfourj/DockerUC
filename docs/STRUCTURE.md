@@ -15,6 +15,7 @@ DockerUC/
 │   │   ├── scripts.ts               Script format, its checks and description, prompt for language models
 │   │   ├── names.ts                 Names shown for services, with those from Coolify
 │   │   ├── exclude.ts               Patterns for services a server leaves out
+│   │   ├── jobs.ts                  Kinds of running jobs
 │   │   ├── checks.ts                Reasons and failures of image check runs
 │   │   ├── events.ts                Event types, labels, severities, template variables
 │   │   ├── channels.ts              Notification channel types and their config fields
@@ -27,6 +28,7 @@ DockerUC/
 │   │   ├── settings.ts, secrets.ts  App settings, encryption box and server signing key
 │   │   ├── events.ts, cli.ts        Event log, recovery commands
 │   │   ├── event-groups.ts          Holds related events for a moment and sends them as one
+│   │   ├── running-jobs.ts          Collects what is running for the indicator on every page
 │   │   ├── maintenance.ts           Removes old events, tokens and unused images
 │   │   ├── http/                    Security headers, the same-origin check, logs of failed requests
 │   │   ├── db/                      Drizzle schema and SQLite client

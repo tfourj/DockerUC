@@ -47,6 +47,9 @@ export function activeBackup(serverId: string): BackupRow | undefined {
   return db.select().from(backups).where(and(eq(backups.serverId, serverId), active)).get();
 }
 
+export const kindOf = ({ scheduled, update }: Pick<BackupRow, "scheduled" | "update">): BackupKind =>
+  scheduled ? "daily" : update ? "update" : "manual";
+
 export const scopeLabel = ({ project, service }: { project: string; service: string }) => project || service;
 
 /** Derived from the secret, so the key is never stored next to the backup or in the database. */
@@ -89,7 +92,7 @@ export function startBackup(scope: BackupScope, options: BackupOptions): string 
   const agent = agentOf(scope.serverId);
   const error = blocked(scope.serverId, agent);
   if (error) return error;
-  const kind: BackupKind = scheduled ? "daily" : update ? "update" : "manual";
+  const kind = kindOf({ scheduled, update });
   const selected = selectedFiles(scope, kind);
   const refused = refusedFiles(selected, agent!.backupPaths);
   if (refused) return refused;

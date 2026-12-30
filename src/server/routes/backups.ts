@@ -2,7 +2,8 @@ import { desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { agentHub } from "../agents/hub";
-import { backupKey, deleteBackup, scopeLabel, scopeName, startBackup, startRestore } from "../backups/jobs";
+import { backupKey, deleteBackup, kindOf, scopeLabel, scopeName } from "../backups/jobs";
+import { startBackup, startRestore } from "../backups/jobs";
 import { readFiles } from "../backups/files";
 import { download } from "../backups/objects";
 import { redactFile } from "../backups/redact";
@@ -14,7 +15,6 @@ import { versionReader } from "../backups/versions";
 import { db } from "../db/client";
 import { agents, backups, backupSchedules, servers } from "../db/schema";
 import { serverTimeZone } from "../settings";
-import type { BackupKind } from "../../shared/backups";
 import { compareNames } from "../../shared/sort";
 import { errorMessage, parseBody } from "./util";
 
@@ -28,8 +28,8 @@ backupRoutes.get("/", (c) => {
     const scope = serverId ? { ...row, serverId } : null;
     const name = scope ? scopeName(scope) : scopeLabel(row);
     const updateName = update && (scope ? scopeName(scope, update.service) : update.service);
-    const kind: BackupKind = row.scheduled ? "daily" : update ? "update" : "manual";
-    return { ...row, kind, name, updateName, versions: versionsOf(row), verifying: verifyProgress(row.id) };
+    const extra = { kind: kindOf(row), versions: versionsOf(row), verifying: verifyProgress(row.id) };
+    return { ...row, ...extra, name, updateName };
   });
   return c.json({ backups: list, storage: publicStorage() });
 });

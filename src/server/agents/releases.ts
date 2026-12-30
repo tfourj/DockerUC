@@ -141,15 +141,22 @@ function serverName(agent: AgentRow) {
   return server?.name ?? agent.hostname ?? "server";
 }
 
+const updateAge = ({ updateCheckedAt }: AgentRow, now: number) =>
+  updateCheckedAt ? now - updateCheckedAt.getTime() : Infinity;
+
+/** Whether an agent installs an update now. One that never got an answer stops counting once it expires. */
+export function isAgentUpdating(agent: AgentRow, now = Date.now()): boolean {
+  const active = agent.updateStatus === "updating" || agent.updateStatus === "restarting";
+  return active && updateAge(agent, now) < UPDATE_TTL_MS;
+}
+
 /**
  * Whether an automatic update should wait. An update that never got an answer (agent went offline)
  * stops blocking once it expires, and a failed one is retried after a few hours, not on every check.
  */
 function autoUpdateBlocked(agent: AgentRow, now = Date.now()) {
-  const age = agent.updateCheckedAt ? now - agent.updateCheckedAt.getTime() : Infinity;
-  if (agent.updateStatus === "updating" || agent.updateStatus === "restarting") return age < UPDATE_TTL_MS;
-  if (agent.updateStatus === "failed") return age < FAILED_RETRY_MS;
-  return false;
+  if (agent.updateStatus === "failed") return updateAge(agent, now) < FAILED_RETRY_MS;
+  return isAgentUpdating(agent, now);
 }
 
 /** Record a newer release for this agent and start an update when automatic updates are on. */

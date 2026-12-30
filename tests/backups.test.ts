@@ -10,12 +10,13 @@ import { saveStorage } from "../src/server/backups/storage";
 import { readBackup, verifyProgress } from "../src/server/backups/verify";
 import { generateSigningKey } from "../src/server/crypto/signing";
 import { db } from "../src/server/db/client";
-import { backups, backupSchedules, commands, containers, events } from "../src/server/db/schema";
+import { agents, backups, backupSchedules, commands, containers, events, scriptRuns } from "../src/server/db/schema";
 import { images, servers, settings } from "../src/server/db/schema";
 import { saveInventory } from "../src/server/images/inventory";
 import { runAutoUpdates, saveServiceUpdate, startUpdate } from "../src/server/images/updates";
 import { listImages, serviceRows } from "../src/server/images/view";
 import { backupRoutes } from "../src/server/routes/backups";
+import { runningJobs } from "../src/server/running-jobs";
 import { imageRoutes } from "../src/server/routes/images";
 import type { BackupTree, BackupVersion } from "../src/shared/backups";
 import { FakeAgent, info } from "./fake-agent";
@@ -150,6 +151,37 @@ describe("backups", () => {
     expect(agent.receive()).toMatchObject({ command: "update-container", payload: { service: "app", digest: NEW } });
     expect(list()[0]).toMatchObject({ status: "done", chunks: 1, size: 100, project: "web", stop: false });
     expect(list()[0]!.images).toContainEqual({ service: "db", image: "db:1", digest: OLD, version: "1" });
+  });
+
+  test("running jobs follow an update from its backup to the end, and a restore", async () => {
+    const running = () => runningJobs().map(({ kind, name, serverName, detail }) => [kind, name, serverName, detail]);
+    expect(running()).toEqual([]);
+    mode("live");
+    startUpdate(row());
+    expect(running()).toEqual([["backup", "web", "nas", "Before updating app"]]);
+    const backupId = finish();
+    expect(running()).toEqual([["update", "app", "nas", null]]);
+    agent.send({ type: "ack", id: agent.receive().id, ok: true, result: {} });
+    expect(running()).toEqual([]);
+    await backupRoutes.request(`/${backupId}/restore`, post());
+    expect(running()).toEqual([["restore", "web", "nas", null]]);
+    agent.send({ type: "ack", id: agent.receive().id, ok: true });
+    expect(running()).toEqual([]);
+  });
+
+  test("running jobs name agents that update and scripts that finish", () => {
+    const status = { updateStatus: "updating", updateCheckedAt: new Date() };
+    db.update(agents).set(status).where(eq(agents.serverId, serverId)).run();
+    const run = { serverId, project: "web", service: "app", phase: "after" as const, plan: [] };
+    db.insert(scriptRuns).values(run).run();
+    expect(runningJobs()).toMatchObject([
+      { kind: "script", name: "app", detail: "After its update" },
+      { kind: "agent", name: "nas" },
+    ]);
+    // An agent that never answered does not stay in the list.
+    db.update(agents).set({ updateCheckedAt: new Date(Date.now() - 3600_000) }).run();
+    db.delete(scriptRuns).run();
+    expect(runningJobs()).toEqual([]);
   });
 
   test("a newer version also waits for the backup", () => {

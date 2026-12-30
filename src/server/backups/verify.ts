@@ -25,6 +25,8 @@ export async function readBackup(key: Buffer, count: number, read: (index: numbe
 /** The backup being verified, one at a time since all of it is downloaded. */
 let current: { id: string; done: number; total: number } | null = null;
 
+export const verifyingId = () => current?.id ?? null;
+
 export function verifyProgress(id: string) {
   return current?.id === id ? { done: current.done, total: current.total } : null;
 }
