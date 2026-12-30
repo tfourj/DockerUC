@@ -47,6 +47,7 @@ More in [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
 - DockerUC and its agents can update themselves
 - Custom message templates
 - Two-factor authentication and optional notifications for new sign-ins
+- Indicator on every page that lists running updates, backups, restores and checks
 - Dashboard with available updates, update history and event log
 - Dark and light mode
 

@@ -170,6 +170,7 @@ turn on **Update containers automatically** under **Edit** in the server menu. *
 overrides that for one service, for example to keep a database out. Automatic updates wait for the minimum age and
 leave out ignored, skipped and stopped services. Each server updates one service at a time. The others show **Queued**,
 with the reason on hover. **Auto-update** in **Servers** shows where they are on.
+While anything is running, an indicator in the corner of every page lists it with a click.
 
 The agent pulls the exact build DockerUC checked and replaces the container with the same settings, networks and
 volumes. If the new container stops within 10 seconds or its health check fails, the old one is started again, you get
