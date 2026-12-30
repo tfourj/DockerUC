@@ -79,8 +79,17 @@ function StatusBadge({ image }: { image: ImageItem }) {
   return <ToneBadge tone={STATUS_TONES[image.status]}>{STATUS_LABELS[image.status]}</ToneBadge>;
 }
 
+/** What a hover over the status tells. */
+function hoverDetail(image: ImageItem): string | null {
+  if (image.updating && image.busy) return "The update starts once the backup is done";
+  if (image.updating || image.busy) return null;
+  if (image.updateError) return image.updateError;
+  if (image.queued) return image.backupFirst ? `${image.queued}, backed up first` : image.queued;
+  return statusDetail(image);
+}
+
 function StatusCell({ image }: { image: ImageItem }) {
-  const detail = image.updating || image.busy ? null : (image.updateError ?? image.queued ?? statusDetail(image));
+  const detail = hoverDetail(image);
   const badge = <StatusBadge image={image} />;
   if (!detail) return badge;
   return (
@@ -137,7 +146,7 @@ function ImageRow({ image }: { image: ImageItem }) {
             <span className="text-muted-foreground font-mono text-xs sm:hidden">{image.current} →</span>
           )}
           <LatestVersion image={image} />
-          {(image.status !== "update" || image.updating || image.busy || image.updateError) && (
+          {(image.status !== "update" || image.updating || image.busy || image.updateError || image.queued) && (
             <span className="sm:hidden">
               <StatusCell image={image} />
             </span>

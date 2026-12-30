@@ -161,13 +161,20 @@ function ControlItems({ image }: { image: ImageItem }) {
   );
 }
 
+/** Says what happens first after an update was started. */
+function startedText({ serviceName, serverName, backupFirst }: ImageItem, version?: string): string {
+  const to = version ? ` to ${version}` : "";
+  if (backupFirst) return `Backing up ${serviceName} on ${serverName} before the update${to}`;
+  return `Updating ${serviceName} on ${serverName}${to}`;
+}
+
 const canInstall = ({ updating, busy, needsServer }: ImageItem) => !updating && !busy && !needsServer;
 
 /** Installs a newer version after a confirmation, since going back can need a backup. */
 function VersionItem({ image, version, onClosed }: { image: ImageItem; version: string; onClosed: () => void }) {
   const install = useAction(() => api.post(`/images/${image.id}/version`, { tag: version }), {
     invalidate: [["images"], ["servers"], ["overview"]],
-    success: `Updating ${image.serviceName} on ${image.serverName} to ${version}`,
+    success: startedText(image, version),
   });
   const compose = image.project ? ", also in the compose file" : "";
   return (
@@ -276,7 +283,7 @@ export function ImageMenu({ image }: { image: ImageItem }) {
   });
   const update = useAction((digest: string) => api.post(`/images/${image.id}/update`, { digest }), {
     invalidate,
-    success: `Updating ${image.serviceName} on ${image.serverName}`,
+    success: startedText(image),
   });
   const [open, setOpen] = useState(false);
   const [customAge, setCustomAge] = useState(false);
