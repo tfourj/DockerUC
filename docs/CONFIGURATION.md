@@ -253,8 +253,8 @@ agent 0.4.0 or newer when the backup is made.
 no agent and changes nothing. A damaged backup is also sent as **Backup or restore failed**.
 
 **Restore** downloads and checks the backup next to the current data first, which needs as much free space again. Only
-then the containers stop, the data is replaced and the earlier versions start. The newer version is not installed again
-automatically. The project must still exist on the server with the same images in its compose file.
+then the containers stop, the data is replaced and the earlier versions start. Before you confirm, it lists the version
+of each service now and after the restore. The newer version is not installed again automatically. The project must still exist on the server with the same images in its compose file.
 
 Backups are encrypted with AES-256-GCM and a key made from `ENCRYPTION_SECRET` for each one before they leave the
 server, so keep that secret somewhere else too. Agents only get temporary links, never the storage credentials. Of
