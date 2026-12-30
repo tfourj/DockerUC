@@ -31,6 +31,9 @@ export type EmitInput = {
 
 export type EventRow = typeof events.$inferSelect;
 
+/** Log level of an event. The other severities are plain information. */
+const levelOf = (severity: Severity) => (severity === "error" ? "error" : severity === "warning" ? "warn" : "info");
+
 type Listener = (event: EventRow) => void | Promise<void>;
 const listeners: Listener[] = [];
 
@@ -40,11 +43,12 @@ export function onEvent(listener: Listener) {
 
 /** Record an event and hand it to listeners (the notification dispatcher). */
 export function emitEvent(input: EmitInput): EventRow {
+  const severity = input.severity ?? DEFAULT_EVENT_SEVERITY[input.type];
   const row = db
     .insert(events)
     .values({
       type: input.type,
-      severity: input.severity ?? DEFAULT_EVENT_SEVERITY[input.type],
+      severity,
       serverId: input.serverId ?? null,
       title: input.title,
       message: input.message,
@@ -52,7 +56,7 @@ export function emitEvent(input: EmitInput): EventRow {
     })
     .returning()
     .get();
-  log.info(input.message, { event: input.type, serverId: input.serverId });
+  log[levelOf(severity)](input.message, { event: input.type, serverId: input.serverId });
   for (const listener of listeners) {
     Promise.resolve()
       .then(() => listener(row))
