@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FileText, FolderTree, ShieldCheck, Trash2, Undo2 } from "lucide-react";
+import { ChevronRight, FileText, FolderTree, ShieldCheck, Trash2, Undo2 } from "lucide-react";
 import { ToneBadge, type Tone } from "@/components/common";
 import { ConfirmAction } from "@/components/confirm";
 import { HintButton } from "@/components/HintButton";
@@ -240,7 +240,10 @@ function DeleteButton({ backup }: { backup: Backup }) {
 
 export type Blocked = { storage: boolean; busyServers: Set<string | null>; verifying: boolean };
 
-function BackupRow({ backup, blocked }: { backup: Backup; blocked: Blocked }) {
+type RowProps = { backup: Backup; blocked: Blocked; grouped?: boolean };
+
+/** In a group, the project is left out. */
+function BackupRow({ backup, blocked, grouped }: RowProps) {
   const { name, serverId, createdAt, finishedAt, size, unpackedSize } = backup;
   const usable = backup.chunks > 0 && (backup.status === "done" || backup.status === "restoring");
   const noStorage = blocked.storage ? null : "No backup storage is set up";
@@ -249,12 +252,14 @@ function BackupRow({ backup, blocked }: { backup: Backup; blocked: Blocked }) {
   const verifying = blocked.verifying ? "A backup is being verified" : null;
   const took = finishedAt ? Date.parse(finishedAt) - Date.parse(createdAt) : null;
   return (
-    <TableRow>
-      <TableCell className="pl-6">
-        <p className="truncate font-medium">{name}</p>
-        <p className="text-muted-foreground truncate text-xs">{backup.serverName}</p>
-      </TableCell>
-      <TableCell>
+    <TableRow className={cn(grouped && "bg-muted/30")}>
+      {!grouped && (
+        <TableCell className="pl-6">
+          <p className="truncate font-medium">{name}</p>
+          <p className="text-muted-foreground truncate text-xs">{backup.serverName}</p>
+        </TableCell>
+      )}
+      <TableCell colSpan={grouped ? 2 : 1} className={cn(grouped && "pl-10")}>
         <Tooltip>
           <TooltipTrigger asChild>
             <button type="button">{timeAgo(createdAt)}</button>
@@ -296,29 +301,86 @@ function BackupRow({ backup, blocked }: { backup: Backup; blocked: Blocked }) {
 const ALL = "all";
 const PAGE = 50;
 
-const projectOf = ({ serverName, project, service }: Backup) => JSON.stringify([serverName, project, service]);
+const projectOf = ({ serverId, serverName, project, service }: Backup) =>
+  JSON.stringify([serverId ?? serverName, project, service]);
 
-/** Backups of one kind, newest first. They can be limited to one project. */
-export function BackupTable({ backups, blocked }: { backups: Backup[]; blocked: Blocked }) {
+/** The backups of each project, sorted by its name. They stay newest first. */
+function groupByProject(backups: Backup[]) {
+  const groups = Map.groupBy(backups, projectOf);
+  return [...groups].sort(([, [a]], [, [b]]) => {
+    return compareNames(a!.name, b!.name) || compareNames(a!.serverName, b!.serverName);
+  });
+}
+
+/** One project with its newest backup. A click lists all of them. */
+function ProjectRows({ backups, blocked }: { backups: Backup[]; blocked: Blocked }) {
+  const [open, setOpen] = useState(false);
+  const newest = backups[0]!;
+  const current = backups.find((backup) => isActive(backup) || backup.verifying) ?? newest;
+  const problems = backups.filter((backup) => backup !== current && state(backup).tone === "error").length;
+  const size = backups.reduce((sum, backup) => sum + backup.size, 0);
+  const status = (
+    <>
+      <StatusCell backup={current} />
+      {problems > 0 && <p className="text-destructive mt-1 text-xs">{problems} older with problems</p>}
+    </>
+  );
+  return (
+    <>
+      <TableRow className="cursor-pointer" onClick={() => setOpen(!open)}>
+        <TableCell className="pl-4">
+          <button type="button" aria-expanded={open} className="flex w-full min-w-0 items-center gap-2 text-left">
+            <ChevronRight
+              className={cn("text-muted-foreground size-4 shrink-0 transition-transform", open && "rotate-90")}
+            />
+            <span className="min-w-0">
+              <span className="block truncate font-medium" title={newest.name}>
+                {newest.name}
+              </span>
+              <span className="text-muted-foreground block truncate text-xs">{newest.serverName}</span>
+            </span>
+          </button>
+        </TableCell>
+        <TableCell>
+          <p>{timeAgo(newest.createdAt)}</p>
+          <p className="text-muted-foreground hidden truncate text-xs sm:block" title={aboutText(newest)}>
+            {aboutText(newest)}
+          </p>
+          <div className="mt-1 sm:hidden">{status}</div>
+        </TableCell>
+        <TableCell className="hidden sm:table-cell">{size ? formatBytes(size) : "-"}</TableCell>
+        <TableCell className="hidden sm:table-cell">{status}</TableCell>
+        <TableCell className="text-muted-foreground pr-4 text-right text-xs sm:pr-6">
+          {backups.length} {backups.length === 1 ? "backup" : "backups"}
+        </TableCell>
+      </TableRow>
+      {open && backups.map((backup) => <BackupRow key={backup.id} backup={backup} blocked={blocked} grouped />)}
+    </>
+  );
+}
+
+type TableProps = { backups: Backup[]; blocked: Blocked; grouped?: boolean };
+
+/** Backups of one kind, newest first. They can be grouped by project or limited to one. */
+export function BackupTable({ backups, blocked, grouped }: TableProps) {
   const [project, setProject] = useState(ALL);
   const [limit, setLimit] = useState(PAGE);
-  const names = new Map(backups.map((backup) => [projectOf(backup), `${backup.name} on ${backup.serverName}`]));
-  const projects = [...names].sort(([, a], [, b]) => compareNames(a, b));
+  const groups = groupByProject(backups);
   // The last backup of the chosen project may have been deleted.
-  const chosen = names.has(project) ? project : ALL;
+  const chosen = groups.some(([id]) => id === project) ? project : ALL;
   const shown = backups.filter((backup) => chosen === ALL || projectOf(backup) === chosen);
   return (
     <div className="grid gap-3">
-      {projects.length > 1 && (
+      {!grouped && groups.length > 1 && (
         <Select value={chosen} onValueChange={setProject}>
           <SelectTrigger className="w-full sm:w-72" aria-label="Project">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value={ALL}>All projects</SelectItem>
-            {projects.map(([id, name]) => (
+            {groups.map(([id, [newest]]) => (
               <SelectItem key={id} value={id}>
-                {name}
+                {newest!.name} on {newest!.serverName}
               </SelectItem>
             ))}
           </SelectContent>
@@ -330,19 +392,21 @@ export function BackupTable({ backups, blocked }: { backups: Backup[]; blocked: 
             <TableRow>
               <TableHead className="pl-6">Project</TableHead>
               <TableHead>Created</TableHead>
-              <TableHead className="hidden w-36 sm:table-cell">Size</TableHead>
+              <TableHead className="hidden w-28 sm:table-cell">Size</TableHead>
               <TableHead className="hidden w-36 sm:table-cell">Status</TableHead>
               <TableHead className="w-24 sm:w-52" />
             </TableRow>
           </TableHeader>
           <TableBody>
-            {shown.slice(0, limit).map((backup) => (
-              <BackupRow key={backup.id} backup={backup} blocked={blocked} />
-            ))}
+            {grouped
+              ? groups.map(([id, group]) => <ProjectRows key={id} backups={group} blocked={blocked} />)
+              : shown
+                  .slice(0, limit)
+                  .map((backup) => <BackupRow key={backup.id} backup={backup} blocked={blocked} />)}
           </TableBody>
         </Table>
       </Card>
-      {shown.length > limit && (
+      {!grouped && shown.length > limit && (
         <Button variant="outline" className="justify-self-center" onClick={() => setLimit(limit + PAGE)}>
           Show more ({shown.length - limit})
         </Button>

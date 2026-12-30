@@ -28,7 +28,7 @@ function DailyTab({ backups, schedules, blocked, onEdit }: DailyProps) {
   return (
     <div className="grid gap-4">
       {schedules.length > 0 && <ScheduleList schedules={schedules} blocked={blocked} onEdit={onEdit} />}
-      {backups.length > 0 && <BackupTable backups={backups} blocked={blocked} />}
+      {backups.length > 0 && <BackupTable backups={backups} blocked={blocked} grouped />}
     </div>
   );
 }
