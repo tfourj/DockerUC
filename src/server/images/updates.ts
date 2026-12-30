@@ -109,22 +109,55 @@ function isBeforeRollback({ update, image }: ServiceRow, digest: string): boolea
   return rolledBack >= 0 && order.indexOf(digest) > rolledBack;
 }
 
-/** Starts the next automatic update on every server, or on one. Each server updates one service at a time. */
-export function runAutoUpdates(serverId?: string) {
+/** Whether a service has a build that is installed by itself as soon as its server is free. */
+function isDue(row: ServiceRow): boolean {
+  const { build, auto, needsServer } = updatePlan(row);
+  if (!auto || needsServer || !build?.ready || awaitsRelease(row.container.image, build.latest)) return false;
+  if (isUpdating(row.update) || isBeforeRollback(row, build.digest)) return false;
+  return mayAutoUpdate(row.update, build.digest);
+}
+
+/** Why no automatic update can start on a server now, or null when one can. Takes all services of the server. */
+function blockedBy(rows: ServiceRow[]): string | null {
+  const { server, agent } = rows[0]!;
+  const updating = rows.find((row) => isUpdating(row.update));
+  if (updating) return `Waiting for ${updating.container.serviceName} to finish updating`;
+  const backup = activeBackup(server.id);
+  if (backup) return `Waiting for a ${backup.status === "restoring" ? "restore" : "backup"} to finish`;
+  if (activeRun(server.id)) return "Waiting for a script to finish";
+  if (!agent || !agentHub.isConnected(agent.id)) return "Waiting for the agent to connect";
+  return null;
+}
+
+function rowsByServer(serverId?: string): ServiceRow[][] {
   const byServer = new Map<string, ServiceRow[]>();
   for (const row of serviceRows(serverId)) {
     byServer.set(row.server.id, [...(byServer.get(row.server.id) ?? []), row]);
   }
-  for (const rows of byServer.values()) {
-    if (rows.some((row) => isUpdating(row.update))) continue;
-    if (activeBackup(rows[0]!.server.id) || activeRun(rows[0]!.server.id)) continue;
-    if (!rows[0]!.agent || !agentHub.isConnected(rows[0]!.agent.id)) continue;
-    const next = rows.find((row) => {
-      const { build, auto, needsServer } = updatePlan(row);
-      if (!auto || needsServer || !build?.ready || awaitsRelease(row.container.image, build.latest)) return false;
-      if (isBeforeRollback(row, build.digest)) return false;
-      return mayAutoUpdate(row.update, build.digest);
-    });
+  return [...byServer.values()];
+}
+
+/** Why each due automatic update has not started yet, by container id. */
+export function queuedUpdates(serverId?: string): Map<string, string> {
+  const queued = new Map<string, string>();
+  for (const rows of rowsByServer(serverId)) {
+    const due = rows.filter(isDue);
+    if (!due.length) continue;
+    const blocked = blockedBy(rows);
+    const next = due[0]!.container;
+    for (const { container } of due) {
+      const turn = container === next ? "Starts within a minute" : `Waiting for ${next.serviceName} to update first`;
+      queued.set(container.id, blocked ?? turn);
+    }
+  }
+  return queued;
+}
+
+/** Starts the next automatic update on every server, or on one. Each server updates one service at a time. */
+export function runAutoUpdates(serverId?: string) {
+  for (const rows of rowsByServer(serverId)) {
+    if (blockedBy(rows)) continue;
+    const next = rows.find(isDue);
     if (!next) continue;
     const { container, server } = next;
     log.info("starting automatic update", { server: server.name, service: serviceLabel(container) });

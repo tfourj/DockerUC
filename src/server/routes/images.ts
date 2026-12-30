@@ -6,14 +6,18 @@ import { db } from "../db/client";
 import { settingsGroups } from "../db/schema";
 import { changeSettings, checkImages, checkProgress, nextImageCheck, tagDigest } from "../images/checker";
 import { DEFAULT_SERVICE_SETTINGS, serviceSettingsSchema } from "../images/service-settings";
-import { saveServiceUpdate, startUpdate } from "../images/updates";
+import { queuedUpdates, saveServiceUpdate, startUpdate } from "../images/updates";
 import { listImages, serviceRows, usedImageKeys } from "../images/view";
 import { findGroup } from "./groups";
 import { errorMessage, parseBody } from "./util";
 
 export const imageRoutes = new Hono();
 
-imageRoutes.get("/", (c) => c.json({ images: listImages(), check: checkProgress(), nextCheckAt: nextImageCheck() }));
+imageRoutes.get("/", (c) => {
+  const queued = queuedUpdates();
+  const images = listImages().map((image) => ({ ...image, queued: queued.get(image.id) ?? null }));
+  return c.json({ images, check: checkProgress(), nextCheckAt: nextImageCheck() });
+});
 
 const checkSchema = z.object({ key: z.string().max(600).optional(), serverId: z.string().max(64).optional() });
 

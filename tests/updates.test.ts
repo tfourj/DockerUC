@@ -3,10 +3,10 @@ import { eq } from "drizzle-orm";
 import { createEnrollmentToken } from "../src/server/agents/enroll";
 import { generateSigningKey } from "../src/server/crypto/signing";
 import { db } from "../src/server/db/client";
-import { commands, events, images, servers } from "../src/server/db/schema";
+import { commands, events, images, scriptRuns, servers } from "../src/server/db/schema";
 import { saveInventory } from "../src/server/images/inventory";
 import { notifyUpdates } from "../src/server/images/notify";
-import { mayAutoUpdate, runAutoUpdates, saveServiceUpdate, startUpdate } from "../src/server/images/updates";
+import { mayAutoUpdate, queuedUpdates, runAutoUpdates, saveServiceUpdate, startUpdate } from "../src/server/images/updates";
 import { listImages, serviceRows } from "../src/server/images/view";
 import { imageRoutes } from "../src/server/routes/images";
 import type { InventoryItem } from "../src/shared/images";
@@ -255,6 +255,36 @@ describe("container updates", () => {
     expect(sent().map((c) => c.payload!.service).sort()).toEqual(["nginx", "other"]);
     agent.send({ type: "ack", id: agent.receive().id, ok: true, result: { updated: true } });
     expect(sent()).toHaveLength(2);
+  });
+
+  test("tells why due automatic updates have not started yet", async () => {
+    report(item(), item({ service: "other", container: "web-other-1" }));
+    offer({ digest: NEW });
+    const reasons = () => serviceRows(serverId).map(({ container }) => queuedUpdates(serverId).get(container.id));
+    expect(reasons()).toEqual([undefined, undefined]);
+    auto(true);
+    const [first] = serviceRows(serverId);
+    const name = first!.container.serviceName;
+    expect(reasons()).toEqual(["Starts within a minute", `Waiting for ${name} to update first`]);
+
+    const run = { serverId, project: "web", service: "nginx", phase: "after" as const, plan: [] };
+    db.insert(scriptRuns).values(run).run();
+    expect(reasons()).toEqual(Array(2).fill("Waiting for a script to finish"));
+    db.delete(scriptRuns).run();
+
+    runAutoUpdates();
+    expect(reasons()).toEqual([undefined, `Waiting for ${name} to finish updating`]);
+    const response = await imageRoutes.request("/");
+    const { images: listed } = (await response.json()) as { images: { queued: string | null }[] };
+    expect(listed.filter(({ queued }) => queued)).toHaveLength(1);
+  });
+
+  test("updates stay queued while the agent is not connected", () => {
+    auto(true);
+    agent.end();
+    expect([...queuedUpdates(serverId).values()]).toEqual(["Waiting for the agent to connect"]);
+    offer({ digest: NEW, digestSince: new Date() });
+    expect(queuedUpdates(serverId).size).toBe(0);
   });
 
   test("available updates are only notified when they are not installed automatically", () => {
