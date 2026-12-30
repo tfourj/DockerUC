@@ -4,6 +4,7 @@ import { ArrowLeft, Boxes, RefreshCw, Server } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import type { ImageStatus } from "@shared/images";
 import { updatesFirst } from "@shared/sort";
+import { AutoUpdateBadge } from "@/components/AutoUpdate";
 import { EmptyState, PageHeader, ToneBadge } from "@/components/common";
 import { ImageTable } from "@/components/ImageTable";
 import { Button } from "@/components/ui/button";
@@ -50,6 +51,8 @@ function byServer(images: ImageItem[]): ServerImages[] {
 
 const countOf = (images: ImageItem[], status: ImageStatus) => images.filter((i) => i.status === status).length;
 
+const autoOf = (images: ImageItem[]) => images.filter((image) => image.auto).length;
+
 /** When images were last checked. Goes by the oldest check, as one image can be checked on its own. */
 function CheckTimes({ images, next }: { images: ImageItem[]; next: string | null }) {
   const times = images.flatMap((image) => (image.checkedAt && !image.ignored ? [Date.parse(image.checkedAt)] : []));
@@ -84,11 +87,10 @@ function ServerBox({ server }: { server: ServerImages }) {
             <Server className="text-muted-foreground size-4 shrink-0" />
             <span className="truncate">{server.name}</span>
           </CardTitle>
-          {updates + failed === 0 && (
-            <CardAction>
-              <ToneBadge tone="success">Up to date</ToneBadge>
-            </CardAction>
-          )}
+          <CardAction className="flex items-center gap-1.5">
+            <AutoUpdateBadge auto={autoOf(images)} services={images.length} />
+            {updates + failed === 0 && <ToneBadge tone="success">Up to date</ToneBadge>}
+          </CardAction>
         </CardHeader>
         <CardContent>
           <dl className="flex justify-between gap-2">
@@ -187,6 +189,7 @@ function ImagesView({ serverId }: { serverId: string | null }) {
                 </Link>
               </Button>
               {images[0]?.serverName ?? "Images"}
+              <AutoUpdateBadge auto={autoOf(images)} services={images.length} />
             </span>
           ) : (
             "Images"

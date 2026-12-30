@@ -13,6 +13,7 @@ import {
   Unlink,
 } from "lucide-react";
 import { Link } from "react-router";
+import { AutoUpdateState } from "@/components/AutoUpdate";
 import { EmptyState, PageHeader, ToneBadge, type Tone } from "@/components/common";
 import { ConfirmAction } from "@/components/confirm";
 import { Badge } from "@/components/ui/badge";
@@ -278,6 +279,10 @@ function ServerCard({ server, onEdit, onInstall }: { server: ServerItem; onEdit:
             <dt className="text-muted-foreground">Allowed</dt>
             <dd>
               <Permissions agent={agent} />
+            </dd>
+            <dt className="text-muted-foreground">Auto-update</dt>
+            <dd>
+              <AutoUpdateState server={server} />
             </dd>
             {facts.map(([name, value]) => (
               <div key={name} className="contents">
