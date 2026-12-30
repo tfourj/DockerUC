@@ -5,11 +5,14 @@ import { db } from "../db/client";
 import { images, registries } from "../db/schema";
 import { checkImages } from "../images/checker";
 import { imageRows, usedImageKeys } from "../images/view";
+import { createLogger } from "../logger";
 import { RegistryClient } from "../registry/client";
 import { box } from "../secrets";
 import { isRegistryHost, normalizeRegistry } from "../../shared/images";
 import { compareNames } from "../../shared/sort";
 import { errorMessage, parseBody } from "./util";
+
+const log = createLogger("registry");
 
 export const registryRoutes = new Hono();
 
@@ -77,6 +80,7 @@ registryRoutes.post("/test", async (c) => {
     const signedIn = await new RegistryClient(() => ({ username, password, insecure })).signIn(host);
     return c.json({ signedIn });
   } catch (error) {
+    log.warn("registry sign-in failed", { host, error: errorMessage(error) });
     return c.json({ error: `Sign-in failed: ${errorMessage(error)}` }, 422);
   }
 });

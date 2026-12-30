@@ -70,6 +70,9 @@ function runsAgentImage(serverId: string): boolean {
   return rows.some(({ image }) => isAgentImage(image));
 }
 
+/** Commands whose failures are logged where they are handled. */
+const REPORTED = ["update", "update-container", "backup-project", "restore-project"];
+
 function serverName(serverId: string, fallback?: string | null) {
   const server = db.select({ name: servers.name }).from(servers).where(eq(servers.id, serverId)).get();
   return server?.name ?? fallback ?? "server";
@@ -198,7 +201,10 @@ class AgentHub {
       this.write(conn, { type: "rejected", error });
       conn.ws.close(4403, "pairing rejected");
     };
-    if (enrollRateLimited(conn.ip)) return reject("too many attempts, try again in a minute");
+    if (enrollRateLimited(conn.ip)) {
+      log.warn("enrollment rejected", { ip: conn.ip, reason: "too many attempts" });
+      return reject("too many attempts, try again in a minute");
+    }
     try {
       const result = redeemEnrollment(msg.token, conn.publicKey!, msg.info);
       const { agentId, serverId, serverName: name, retried } = result;
@@ -341,6 +347,9 @@ class AgentHub {
       .where(and(eq(commands.id, msg.id), eq(commands.agentId, agentId)))
       .get();
     if (!row) return;
+    if (!msg.ok && !REPORTED.includes(row.type)) {
+      log.warn("agent command failed", { agentId, command: row.type, error: msg.error });
+    }
     const ack: AckResult = { ok: msg.ok, error: msg.error, result: msg.result };
     const updated = db
       .update(commands)
@@ -371,7 +380,7 @@ class AgentHub {
       .where(eq(agents.id, agentId))
       .returning()
       .get();
-    log.info("agent disconnected", { agentId });
+    log.warn("agent disconnected", { agentId, server: row && serverName(row.serverId, row.hostname) });
     if (!row) return;
     markServer(row.serverId, false);
     if (!row.disconnectNotified) this.reportUnlessBack(agentId, DISCONNECT_GRACE_MS);

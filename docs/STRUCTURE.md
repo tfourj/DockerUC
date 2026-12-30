@@ -28,7 +28,7 @@ DockerUC/
 │   │   ├── events.ts, cli.ts        Event log, recovery commands
 │   │   ├── event-groups.ts          Holds related events for a moment and sends them as one
 │   │   ├── maintenance.ts           Removes old events, tokens and unused images
-│   │   ├── http/                    Security headers and the same-origin check
+│   │   ├── http/                    Security headers, the same-origin check, logs of failed requests
 │   │   ├── db/                      Drizzle schema and SQLite client
 │   │   ├── auth/                    Better Auth and two-factor setup, login events, sessions
 │   │   ├── crypto/                  AES-GCM secret box, Ed25519 signing, encrypted agent session

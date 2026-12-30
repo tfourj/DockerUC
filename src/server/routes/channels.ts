@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { db } from "../db/client";
 import { channels } from "../db/schema";
+import { createLogger } from "../logger";
 import { box } from "../secrets";
 import { decryptConfig, isChannelType, mergeConfig, publicConfig, type ChannelRow } from "../notify/channels";
 import { buildMessage } from "../notify/dispatcher";
@@ -10,6 +11,8 @@ import { providers } from "../notify/providers";
 import { EVENT_TYPES } from "../../shared/events";
 import { CHANNEL_TYPE_IDS, type ChannelType } from "../../shared/channels";
 import { errorMessage, parseBody, patchSchema } from "./util";
+
+const log = createLogger("notify");
 
 export const channelRoutes = new Hono();
 
@@ -117,7 +120,9 @@ channelRoutes.post("/test", async (c) => {
     await providers[body.type](config, message);
     return c.json({ ok: true });
   } catch (error) {
-    return c.json({ ok: false, error: errorMessage(error) });
+    const reason = errorMessage(error);
+    log.warn("test notification failed", { channel: body.name || saved?.name || body.type, error: reason });
+    return c.json({ ok: false, error: reason });
   }
 });
 

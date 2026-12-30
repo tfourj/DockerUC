@@ -7,9 +7,12 @@ import { listSessions, revokeAllSessions, revokeSessions } from "../auth/session
 import { clientIp } from "../client-ip";
 import { db } from "../db/client";
 import { channels, user } from "../db/schema";
+import { createLogger } from "../logger";
 import { buildMessage, sendToChannel } from "../notify/dispatcher";
 import { DEFAULT_EVENT_SEVERITY } from "../../shared/events";
 import { errorMessage, parseBody } from "./util";
+
+const log = createLogger("notify");
 
 export const securityRoutes = new Hono<AuthVars>();
 
@@ -85,6 +88,7 @@ securityRoutes.post("/login-channels/test", async (c) => {
         await sendToChannel(channel, buildMessage(channel, event));
         return { id: channel.id, name: channel.name, ok: true, error: null };
       } catch (error) {
+        log.warn("test notification failed", { channel: channel.name, error: errorMessage(error) });
         return { id: channel.id, name: channel.name, ok: false, error: errorMessage(error) };
       }
     }),

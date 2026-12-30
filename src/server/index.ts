@@ -11,6 +11,7 @@ import { withClientIp } from "./client-ip";
 import { runMigrations } from "./db/client";
 import { env } from "./env";
 import { flushGroups } from "./event-groups";
+import { logFailures } from "./http/failures";
 import { securityHeaders } from "./http/headers";
 import { requireSameOrigin } from "./http/origin";
 import { startImageChecks } from "./images/checker";
@@ -35,6 +36,7 @@ const devOrigins = process.env.NODE_ENV === "production" ? [] : ["http://localho
 export const app = new Hono();
 
 app.use("*", securityHeaders);
+app.use("/api/*", logFailures);
 app.use("/api/*", bodyLimit({ maxSize: 256 * 1024, onError: (c) => c.json({ error: "Request too large" }, 413) }));
 app.get("/api/health", (c) => c.json({ status: "ok", version: VERSION, commit: COMMIT }));
 app.get("/api/setup", (c) => c.json({ needsSetup: !hasAccount() }));

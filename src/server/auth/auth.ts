@@ -6,6 +6,7 @@ import { count } from "drizzle-orm";
 import { db } from "../db/client";
 import { account, session, twoFactor, user, verification } from "../db/schema";
 import { env } from "../env";
+import { createLogger } from "../logger";
 import { loginEventsPlugin } from "./login-events";
 
 export function hasAccount(): boolean {
@@ -15,11 +16,20 @@ export function hasAccount(): boolean {
 
 const devOrigins = process.env.NODE_ENV === "production" ? [] : ["http://localhost:5173"];
 
+const log = createLogger("auth");
+
+/** Only the reason is logged: the message of a failed query also has its values, such as session tokens. */
+function reasonOf(values: unknown[]): string | undefined {
+  const error = values.find((value) => value instanceof Error);
+  return error?.cause instanceof Error ? error.cause.message : error?.message;
+}
+
 export const auth = betterAuth({
   appName: "DockerUC",
   baseURL: env.baseUrl,
   basePath: "/api/auth",
   secret: env.betterAuthSecret,
+  logger: { log: (level, message, ...values) => log[level](message, { error: reasonOf(values) }) },
   database: drizzleAdapter(db, { provider: "sqlite", schema: { user, session, account, verification, twoFactor } }),
   emailAndPassword: { enabled: true, minPasswordLength: 8, maxPasswordLength: 128, autoSignIn: true },
   trustedOrigins: [env.baseUrl, ...devOrigins],
