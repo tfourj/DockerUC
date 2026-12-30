@@ -1,4 +1,5 @@
 import type { BackupImage, BackupKind, BackupMode, BackupSource, BackupStatus } from "@shared/backups";
+import type { BackupVersion } from "@shared/backups";
 import type { Retention, VerifyResult } from "@shared/backups";
 import type { CheckFailure, CheckReason } from "@shared/checks";
 import type { ChannelType } from "@shared/channels";
@@ -180,6 +181,8 @@ export type Backup = {
   /** Paths of the compose files in it. */
   files: string[];
   images: BackupImage[];
+  /** The versions in it, next to those that run now. */
+  versions: BackupVersion[];
   update: { service: string; image: string; digest: string } | null;
   error: string | null;
   createdAt: string;

@@ -3,6 +3,7 @@ import { FileText, FolderTree, ShieldCheck, Trash2, Undo2 } from "lucide-react";
 import { ToneBadge, type Tone } from "@/components/common";
 import { ConfirmAction } from "@/components/confirm";
 import { HintButton } from "@/components/HintButton";
+import { VersionChanges } from "@/components/VersionChanges";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -46,15 +47,27 @@ function verifiedText({ verifiedAt, verifyResult, verifyError }: Backup): string
 
 const listOf = (items: string[]) => items.join(", ") || "Nothing";
 
-/** What is in a backup, for the status and before a restore. */
-function Facts({ backup, className }: { backup: Backup; className?: string }) {
+const versionList = ({ versions }: Backup) => versions.map(({ name, then }) => `${name} ${then}`).join(", ");
+
+/** What a backup was made for, or the versions in it. */
+function aboutText(backup: Backup): string {
+  const { update, updateName, versions } = backup;
+  if (!update) return versionList(backup);
+  const from = versions.find(({ service }) => service === update.service)?.then;
+  return `Before updating ${updateName}${from ? ` from ${from}` : ""}`;
+}
+
+type FactsProps = { backup: Backup; versions?: boolean; className?: string };
+
+/** What is in a backup, for the status and before a restore, which lists the versions on its own. */
+function Facts({ backup, versions = true, className }: FactsProps) {
   const saved = [...backup.sources.map(({ kind, name }) => `${kind} ${name}`), ...backup.files];
   const facts: [string, string | null | false][] = [
     ["Problem", backup.error ?? backup.restoreError],
     ["Saved", backup.status !== "running" && listOf(saved)],
     ["Left out", listOf(backup.skipped)],
     ["By script", backup.exclude.length > 0 && `Leaves out ${backup.exclude.join(", ")}`],
-    ["Versions", listOf(backup.images.map(({ image }) => image))],
+    ["Versions", versions && (versionList(backup) || "Nothing")],
     ["Containers", backup.stop ? "Stopped during the backup" : "Kept running during the backup"],
     ["Verified", backup.chunks > 0 && verifiedText(backup)],
     ["Restored", backup.restoredAt && formatDateTime(backup.restoredAt)],
@@ -120,7 +133,12 @@ function RestoreButton({ backup, blocked }: { backup: Backup; blocked: string | 
         </HintButton>
       }
     >
-      <Facts backup={backup} className="bg-muted/50 max-h-60 overflow-y-auto rounded-md border p-3 text-sm" />
+      <VersionChanges versions={backup.versions} />
+      <Facts
+        backup={backup}
+        versions={false}
+        className="bg-muted/50 max-h-60 overflow-y-auto rounded-md border p-3 text-sm"
+      />
       {backup.verifyResult === "damaged" && (
         <p className="text-destructive text-sm">This backup is damaged, so the restore will most likely fail.</p>
       )}
@@ -246,11 +264,9 @@ function BackupRow({ backup, blocked }: { backup: Backup; blocked: Blocked }) {
             {took !== null && `, took ${formatDuration(took)}`}
           </TooltipContent>
         </Tooltip>
-        {backup.update && (
-          <p className="text-muted-foreground hidden truncate text-xs sm:block">
-            Before updating {backup.updateName}
-          </p>
-        )}
+        <p className="text-muted-foreground hidden truncate text-xs sm:block" title={aboutText(backup)}>
+          {aboutText(backup)}
+        </p>
         <div className="mt-1 sm:hidden">
           <StatusCell backup={backup} />
         </div>
