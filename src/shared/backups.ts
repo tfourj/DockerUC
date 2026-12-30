@@ -19,7 +19,26 @@ export type BackupSource = { kind: "volume" | "folder"; name: string };
 export type BackupFile = { path: string; content: string | null };
 
 /** The build a service ran when its project was backed up. */
-export type BackupImage = { service: string; image: string; digest: string };
+export type BackupImage = {
+  service: string;
+  image: string;
+  /** Empty for images built on the server. */
+  digest: string;
+  /** Not saved by older versions of DockerUC, and null when the image does not state one. */
+  version?: string | null;
+};
+
+/** The version of a service in a backup, next to the one it runs now. */
+export type BackupVersion = {
+  service: string;
+  /** Name to show for the service. */
+  name: string;
+  then: string;
+  /** Null when the service is gone. */
+  now: string | null;
+  /** What a restore does. It is refused when the service uses another image by now. */
+  change: "same" | "changed" | "gone" | "refused";
+};
 
 /** Why a backup was made. Each kind has its own rules for how long it is kept. */
 export const BACKUP_KINDS = ["daily", "update", "manual"] as const;

@@ -10,6 +10,7 @@ import { getStorage, publicStorage, removeStorage, saveStorage, storageInput } f
 import { dueSince, nextRun, runSchedule } from "../backups/schedules";
 import { readTree } from "../backups/tree";
 import { startVerify, verifyProgress } from "../backups/verify";
+import { versionReader } from "../backups/versions";
 import { db } from "../db/client";
 import { agents, backups, backupSchedules, servers } from "../db/schema";
 import { serverTimeZone } from "../settings";
@@ -21,13 +22,14 @@ export const backupRoutes = new Hono();
 
 backupRoutes.get("/", (c) => {
   const rows = db.select().from(backups).orderBy(desc(backups.createdAt)).all();
+  const versionsOf = versionReader();
   const list = rows.map(({ path: _, ...row }) => {
     const { serverId, update } = row;
     const scope = serverId ? { ...row, serverId } : null;
     const name = scope ? scopeName(scope) : scopeLabel(row);
     const updateName = update && (scope ? scopeName(scope, update.service) : update.service);
     const kind: BackupKind = row.scheduled ? "daily" : update ? "update" : "manual";
-    return { ...row, kind, name, updateName, verifying: verifyProgress(row.id) };
+    return { ...row, kind, name, updateName, versions: versionsOf(row), verifying: verifyProgress(row.id) };
   });
   return c.json({ backups: list, storage: publicStorage() });
 });

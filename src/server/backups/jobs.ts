@@ -99,7 +99,7 @@ export function startBackup(scope: BackupScope, options: BackupOptions): string 
   const { serverId, project } = scope;
   const service = project ? "" : scope.service;
   const images: BackupImage[] = services.map((row) => {
-    return { service: row.service, image: row.image, digest: row.digests[0] ?? "" };
+    return { service: row.service, image: row.image, digest: row.digests[0] ?? "", version: row.version };
   });
   const id = crypto.randomUUID();
   const time = new Date().toISOString().slice(0, 19).replaceAll(":", "-");

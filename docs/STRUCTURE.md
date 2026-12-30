@@ -35,7 +35,7 @@ DockerUC/
 │   │   ├── agents/                  Agent protocol, enrollment, WebSocket hub, release checks, needed server version
 │   │   ├── registry/                Registry API client and sign-in
 │   │   ├── images/                  Reported images, scheduled checks, update alerts, container updates
-│   │   ├── backups/                 S3 storage, backup and restore jobs, daily schedules, retention, verification, file lists
+│   │   ├── backups/                 S3 storage, backup and restore jobs, daily schedules, retention, verification, file lists, versions
 │   │   ├── scripts/                 Runs scripts around updates and backups, also after a restart
 │   │   ├── notify/                  Channel config, providers, templates, delivery retries
 │   │   └── routes/                  REST API for the UI and public agent endpoints

@@ -90,7 +90,7 @@ is sent once.
 | `sources`, `skipped`       | Volumes and folders that were saved or left out              |
 | `include`, `exclude`       | Folders that scripts added, and patterns they left out       |
 | `files`                    | Paths of the compose files and `.env` files in it            |
-| `images`                   | Builds the services ran, for a restore                       |
+| `images`                   | Builds and versions the services ran, for a restore          |
 | `update`, `scheduled`      | Update that waited for it, or whether it is a daily backup   |
 | `restored_at`, `restore_error` | Last restore                                             |
 | `verified_at`, `verify_result`, `verify_error` | Last check: `ok`, `damaged` or `unknown`   |

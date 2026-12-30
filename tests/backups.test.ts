@@ -10,13 +10,14 @@ import { saveStorage } from "../src/server/backups/storage";
 import { readBackup, verifyProgress } from "../src/server/backups/verify";
 import { generateSigningKey } from "../src/server/crypto/signing";
 import { db } from "../src/server/db/client";
-import { backups, backupSchedules, commands, events, images, servers, settings } from "../src/server/db/schema";
+import { backups, backupSchedules, commands, containers, events } from "../src/server/db/schema";
+import { images, servers, settings } from "../src/server/db/schema";
 import { saveInventory } from "../src/server/images/inventory";
 import { runAutoUpdates, saveServiceUpdate, startUpdate } from "../src/server/images/updates";
 import { listImages, serviceRows } from "../src/server/images/view";
 import { backupRoutes } from "../src/server/routes/backups";
 import { imageRoutes } from "../src/server/routes/images";
-import type { BackupTree } from "../src/shared/backups";
+import type { BackupTree, BackupVersion } from "../src/shared/backups";
 import { FakeAgent, info } from "./fake-agent";
 
 const digest = (char: string) => `sha256:${char.repeat(64)}`;
@@ -148,7 +149,7 @@ describe("backups", () => {
     finish();
     expect(agent.receive()).toMatchObject({ command: "update-container", payload: { service: "app", digest: NEW } });
     expect(list()[0]).toMatchObject({ status: "done", chunks: 1, size: 100, project: "web", stop: false });
-    expect(list()[0]!.images).toContainEqual({ service: "db", image: "db:1", digest: OLD });
+    expect(list()[0]!.images).toContainEqual({ service: "db", image: "db:1", digest: OLD, version: "1" });
   });
 
   test("a newer version also waits for the backup", () => {
@@ -233,6 +234,42 @@ describe("backups", () => {
     expect(view().updateError).toBeNull();
     expect(list()[0]).toMatchObject({ status: "done", restoreError: null });
     expect(list()[0]!.restoredAt).not.toBeNull();
+  });
+
+  test("tells the versions in a backup next to those that run now", async () => {
+    type Listed = { backups: { versions: BackupVersion[] }[] };
+    const versions = async () => {
+      const { backups: listed } = (await (await backupRoutes.request("/")).json()) as Listed;
+      return listed[0]!.versions.map(({ service, then, now, change }) => [service, then, now, change]);
+    };
+    const change = (service: string, set: Partial<typeof containers.$inferInsert>) =>
+      db.update(containers).set(set).where(eq(containers.service, service)).run();
+    change("app", { version: "1.2.0" });
+    await backupRoutes.request("/", post({ serverId, project: "web", service: "" }));
+    finish();
+    expect(await versions()).toEqual([["app", "1.2.0", "1.2.0", "same"], ["db", "1", "1", "same"]]);
+
+    change("app", { version: "1.3.0", digests: [NEW] });
+    change("db", { digests: [NEW] });
+    const [oldBuild, newBuild] = [`1 (${"a".repeat(12)})`, `1 (${"b".repeat(12)})`];
+    expect(await versions()).toEqual([
+      ["app", "1.2.0", "1.3.0", "changed"],
+      ["db", oldBuild, newBuild, "changed"],
+    ]);
+
+    // An earlier backup has no versions, but the build may still be known.
+    const saved = list()[0]!.images.map(({ version: _, ...image }) => image);
+    db.update(backups).set({ images: saved }).run();
+    const build = { digest: OLD, version: "1.2.0", createdAt: null, since: 0, seenAt: 0 };
+    db.update(images).set({ builds: [build] }).where(eq(images.repository, "library/app")).run();
+    expect((await versions())[0]).toEqual(["app", "1.2.0", "1.3.0", "changed"]);
+
+    change("app", { image: "other:1" });
+    db.delete(containers).where(eq(containers.service, "db")).run();
+    expect(await versions()).toEqual([
+      ["app", "app:1", "other:1", "refused"],
+      ["db", "1", null, "gone"],
+    ]);
   });
 
   test("old backups made before updates are removed, those made by hand stay", async () => {
