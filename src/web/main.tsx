@@ -12,9 +12,13 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: true, staleTime: 2_000 } },
 });
 
+/** Leaves room for the indicator of running jobs below the messages. */
+const TOAST_OFFSET = { bottom: 68, right: 16 };
+
 function ThemedToaster() {
   const { theme } = useTheme();
-  return <Toaster theme={theme} richColors position="bottom-right" />;
+  const offsets = { offset: TOAST_OFFSET, mobileOffset: TOAST_OFFSET };
+  return <Toaster theme={theme} richColors position="bottom-right" {...offsets} />;
 }
 
 createRoot(document.getElementById("root")!).render(

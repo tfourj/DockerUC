@@ -39,6 +39,7 @@ import { setTimePreferences } from "@/lib/format";
 import { useTheme, type Theme } from "@/lib/theme";
 import type { AppSettings, SystemInfo } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { JobsIndicator } from "./JobsIndicator";
 
 const NAV = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
@@ -208,10 +209,11 @@ export function AppLayout() {
           </Button>
           <Brand />
         </header>
-        <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 p-4 md:p-8">
+        <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 p-4 pb-20 md:p-8 md:pb-20">
           <Outlet key={timeKey} />
         </main>
       </div>
+      <JobsIndicator />
     </div>
   );
 }

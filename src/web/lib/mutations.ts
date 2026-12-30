@@ -12,6 +12,8 @@ export function useAction<TVars, TResult>(
     onSuccess: (result) => {
       const message = typeof opts.success === "function" ? opts.success(result) : opts.success;
       if (message) toast.success(message);
+      // What was started shows up at once.
+      void queryClient.invalidateQueries({ queryKey: ["jobs"] });
       for (const key of opts.invalidate ?? []) queryClient.invalidateQueries({ queryKey: key });
     },
     onError: (error) => toast.error(error instanceof Error ? error.message : String(error)),
